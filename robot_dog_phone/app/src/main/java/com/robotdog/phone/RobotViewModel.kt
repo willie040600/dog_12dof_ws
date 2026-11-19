@@ -201,7 +201,6 @@ class RobotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun send(text: String, onSent: () -> Unit) = act { if (it.command(text)) onSent() }
-    fun goToPlace(place: Place) = act { it.command("去" + place.short) }
     fun survey() = act { it.survey() }
     fun stop() = act { it.stop() }
 

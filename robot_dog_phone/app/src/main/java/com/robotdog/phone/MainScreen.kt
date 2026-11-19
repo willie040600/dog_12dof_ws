@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -101,24 +99,11 @@ fun MainScreen(model: RobotViewModel) {
         ChatList(model.chat, Modifier.weight(1f))
         HorizontalDivider()
         val idle = model.idle
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(model.hello?.places.orEmpty(), key = { it.id }) { place ->
-                OutlinedButton(
-                    onClick = { model.goToPlace(place) }, enabled = idle,
-                    modifier = Modifier.testTag("place_" + place.id), contentPadding = PaddingValues(horizontal = 12.dp),
-                ) { Text(place.short) }
-            }
-            if (model.hello?.canSurvey == true) {
-                item {
-                    OutlinedButton(
-                        onClick = model::survey, enabled = idle, modifier = Modifier.testTag("survey"),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                    ) { Text("巡邏") }
-                }
-            }
+        if (model.hello?.canSurvey == true) {  // places: by typing or a tap on the map, no buttons (user's call)
+            OutlinedButton(
+                onClick = model::survey, enabled = idle,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("survey"),
+            ) { Text("巡邏（記住看到的東西）") }
         }
         var text by rememberSaveable { mutableStateOf("") }
         val send = { if (text.isNotBlank()) model.send(text) { text = "" } }
