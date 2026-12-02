@@ -169,12 +169,13 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard
 | `--hold` | 指令為 0 且機身靜止 0.3 s 後固定站姿（預設關：剛停下就固定會踉蹌，策略自己站得很穩） |
 | `--world <USD>` | 載入其他 USD 取代公寓（一樣加碰撞與地面摩擦，不平移） |
 | `--max-frames N` | 跑 N 個策略步後結束（smoke test） |
+| `--dogs 2` | 再放第二隻狗（同樣的相機、LiDAR、IMU、策略），topic 都在 `/dog2/` 底下，出生在主臥室 (-1.5, 2.0) 面向客廳；用法見 [robot_dog_navigation/README.md](../robot_dog_navigation/README.md) 的「兩隻狗」 |
 
 - 發佈 `/clock`、`/joint_states`、`/imu`、`/scan`（10 Hz，量程 0.15–15 m）、`/camera/image_raw`（約 14 Hz）、`/odom_gt`（真值，`odom→base_link`，50 Hz）；
   **不發佈 TF**（由 bridge.launch.py 負責）。
 - `/cmd_vel` 0.5 s 沒更新就視為 0；指令夾在訓練範圍（vx ±0.8、vy ±0.5、wz ±1.0）。
 - 實測（v8）：前進/側移 0.3 m/s 5 秒走 1.44 / 1.47 m，轉 0.8 rad/s 5 秒 3.9 rad，停送指令 1 s 內停穩，零指令 10 s 漂移 0。
-- 即時率（RTX 5070 Ti 筆電，headless，公寓）：有相機 0.53、`--no-camera` 0.61（sim 秒 / 牆鐘秒）。所有 ROS 端節點都用 sim time，模擬慢只影響牆鐘時間。
+- 即時率（RTX 5070 Ti 筆電，headless，公寓）：有相機 0.53、`--no-camera` 0.61、兩隻狗都有相機 0.38～0.40（sim 秒 / 牆鐘秒）。所有 ROS 端節點都用 sim time，模擬慢只影響牆鐘時間。
 - 原地轉向（vx、vy 都 < 0.05）時，0.03～0.2 rad/s 的 wz 會提高到 0.2：站著時策略不理會 0.15 rad/s 以下的轉向
   （0.03～0.13 實際只轉 0.01），Nav2 修最後一點朝向時要的正好是約 0.1 rad/s。
 

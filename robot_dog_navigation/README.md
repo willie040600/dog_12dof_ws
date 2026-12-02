@@ -68,6 +68,44 @@ ros2 run robot_dog_navigation nav_eval --extra-goal=0.4,2.7,0.0   # 多送一個
   往東走；狗走到東側門框前看到牆，路線翻轉成穿過門口，MPPI 在門框前來回擺，脫困要 10 s 到超過 120 s
   （5 輪中 2 輪逾時）。AMCL 模式用完整地圖，沒有這個問題。
 
+## 兩隻狗
+
+同一個模擬裡放兩隻狗，各有一套 Nav2，共用 `maps/apartment.yaml` 定位，而且會互相避開（spec `2026-12-02-two-dogs-design.md`）。
+第一隻的名稱和一隻狗時完全相同，所以 `gui`、`phone`、`chat` 照常控制第一隻；第二隻的 topic、Nav2 和 TF 都在 `/dog2/` 底下。
+
+```bash
+# 終端 1：模擬（兩隻都有相機）
+cd ~/IsaacLab && uv run --extra isaacsim python ~/dog_12dof_ws/robot_dog_description/isaac/robot_dog_nav_sim.py --dogs 2
+# 終端 2：兩套 Nav2（自動用定位模式）
+ros2 launch robot_dog_navigation nav.launch.py dogs:=2
+# 叫第二隻走（第一隻不加 --ns，或用 gui / phone / chat）
+ros2 run robot_dog_navigation send_goal --ns dog2 -2.5 -0.3 180
+```
+
+- 第二隻出生在主臥室 (-1.5, 2.0)，面向客廳；它的 odom 以出生點為原點，AMCL 一開始就在出生點，不用手動設。
+- **只支援定位模式**：`dogs:=2` 的 `slam` 預設就是 `False`，明確寫 `slam:=True` 會直接報錯（兩隻會各建一張地圖）。
+- **互相避開**：LiDAR 在離地 0.31 m，狗身體最高 0.27 m，雷達互相掃不到。`peer_obstacles` 讀兩隻在地圖上的位置
+  （`/tf` 和 `/dog2/tf` 的 `map → base_footprint`），給每隻發一份只有對方的虛擬雷達（`/peer_scan`、`/dog2/peer_scan`），
+  兩個 costmap 和 `collision_monitor` 都看得到對方。拿不到對方的位置時：還沒收到過就當作沒有；收到過、超過 1 秒沒更新，
+  就繞開它最後的位置，並在 log 提醒。
+- 參數：一隻狗用 `config/nav2_params.yaml`（不變）；兩隻用 `nav2_params_dog1.yaml`、`nav2_params_dog2.yaml`，都由
+  `config/make_nav2_params.py` 產生。
+- RViz（`rviz:=true`）只顯示第一隻。
+
+實測（2026-12-02，headless，兩隻都有相機，即時率 0.38～0.40，以 `/odom_gt`、`/dog2/odom_gt` 的真值判定）7/7：
+
+| 檢查 | 結果 |
+|---|---|
+| 兩隻站 60 秒 | 都沒跌倒；兩隻的相機、LiDAR、IMU、joint_states、odom_gt 都有資料 |
+| 兩套 Nav2 | AMCL 和真值相差 0.028 / 0.028 m；`/tf` 和 `/dog2/tf` 沒有對方的資料 |
+| 同時去不同房間（次臥、客廳西側） | 都到達，離目標 0.06 / 0.03 m |
+| 走同一條路交換位置 | 都到達，最近時中心相距 0.65 m，沒有跌倒 |
+| 第二隻擋在主臥門口，叫第一隻穿過 | 第一隻在 0.91 m 外停下並回報失敗，沒有碰到 |
+| `chat` 對第一隻說「去廚房」 | 第一隻離廚房 0.06 m；停在出生點的第二隻只動了 0.016 m |
+| 關掉第二隻的 Nav2，叫第一隻走到它旁邊 | 第一隻走了 4.32 m，停在離第二隻 1.00 m 處；log 有「超過 1 秒沒更新」 |
+
+一隻狗的回歸：topic 清單裡沒有 `dog2`、`peer`，`send_goal 2.6 2.0` 到達，即時率 0.50（有 Nav2）。
+
 ## 節點與參數
 
 `bridge.launch.py`（`nav.launch.py` 會一起啟動，全部 `use_sim_time`）：

@@ -106,6 +106,9 @@ cd ~/dog_12dof_ws && source install/setup.bash
 ros2 run robot_dog_agent gui
 ```
 
+模擬器可以放兩隻狗（`--dogs 2` 加 `nav.launch.py dogs:=2`），各有一套 Nav2、共用地圖、互相避開，見
+[robot_dog_navigation/README.md](robot_dog_navigation/README.md) 的「兩隻狗」。
+
 也有 Android 手機版，在家裡的 Wi-Fi 上用手機做到視窗版能做的事（電腦端執行 `ros2 run robot_dog_agent phone`，和 `gui` 二選一）。
 app 見 [robot_dog_phone/README.md](robot_dog_phone/README.md)。
 
