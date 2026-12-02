@@ -57,8 +57,9 @@ def _rtx_lidar(stage, path, config, xyz):
         raise RuntimeError('no lidar prim at %s' % path)
 
 
-def create_lidar(stage, base_path, xyz, range_m=None):
-    """Planar RTX LiDAR -> (prim path, 'laser_scan', '/scan'); falls back to a 3D one on /scan/points.
+def create_lidar(stage, base_path, xyz, range_m=None, prefix=''):
+    """Planar RTX LiDAR -> (prim path, 'laser_scan', prefix + '/scan'); falls back to a 3D one on /scan/points.
+    prefix: the dog's topic prefix ('' or '/dog2').
 
     range_m = (near, far) overrides the profile's omni:sensor:Core:nearRangeM / farRangeM.
     """
@@ -67,9 +68,9 @@ def create_lidar(stage, base_path, xyz, range_m=None):
         _rtx_lidar(stage, path, 'Example_Rotary_2D', xyz)
         if range_m is not None:
             _set_range(stage.GetPrimAtPath(path), *range_m)
-        return path, 'laser_scan', '/scan'
+        return path, 'laser_scan', prefix + '/scan'
     except Exception as e:
         log('2D lidar config unavailable (%s); using Example_Rotary -> PointCloud2 on /scan/points' % e)
         stage.RemovePrim(path)
         _rtx_lidar(stage, path, 'Example_Rotary', xyz)
-        return path, 'point_cloud', '/scan/points'
+        return path, 'point_cloud', prefix + '/scan/points'

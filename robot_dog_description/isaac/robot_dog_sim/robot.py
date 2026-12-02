@@ -34,16 +34,20 @@ def convert_urdf(urdf_path, usd_dir):
     return out
 
 
-def load_robot(stage, app, usd_path, spawn_z):
-    log('robot USD: %s' % usd_path)
-    prim = stage.DefinePrim('/World/robot_dog', 'Xform')
+def load_robot(stage, app, usd_path, spawn_z, prim_path='/World/robot_dog', spawn_xy=(0.0, 0.0), spawn_yaw=0.0):
+    """The robot USD referenced at prim_path, standing at spawn_xy facing spawn_yaw (rad)."""
+    log('robot USD: %s at %s' % (usd_path, prim_path))
+    prim = stage.DefinePrim(prim_path, 'Xform')
     prim.GetReferences().AddReference(usd_path)
     # the importer puts joints/articulation/mass behind an unselected "Physics" variant set;
     # pick the backend-portable one, as Isaac Lab's converter does by default
     variants = prim.GetVariantSets()
     if variants.HasVariantSet('Physics'):
         variants.GetVariantSet('Physics').SetVariantSelection('physics')
-    UsdGeom.Xformable(prim).AddTranslateOp().Set(Gf.Vec3d(0, 0, spawn_z))
+    xform = UsdGeom.Xformable(prim)
+    xform.AddTranslateOp().Set(Gf.Vec3d(spawn_xy[0], spawn_xy[1], spawn_z))
+    if spawn_yaw:
+        xform.AddRotateZOp().Set(math.degrees(spawn_yaw))
     app.update()
     return prim
 
@@ -100,7 +104,7 @@ def author_policy_physics(root, art_prim, meta):
     art.CreateEnabledSelfCollisionsAttr(px['self_collisions'])
 
 
-def apply_policy_dof_settings(articulation, meta, dof_indices):
+def apply_policy_dof_settings(articulation, meta, dof_indices, spawn_xy=(0.0, 0.0), spawn_yaw=0.0):
     """Tensor side, after the timeline plays: torque-driven joints, armature, limits, friction, start pose.
 
     dof_indices maps the policy's joint order to the articulation's (observations.joint_index_map).
@@ -124,12 +128,14 @@ def apply_policy_dof_settings(articulation, meta, dof_indices):
     # like Isaac Lab's event: float32 materials and CPU int32 indices (the material API runs on the CPU)
     view.set_material_properties(wp.from_torch(mat.contiguous(), dtype=wp.float32),
                                  wp.from_torch(torch.zeros(1, dtype=torch.int32), dtype=wp.int32))
-    reset_pose(articulation, meta, dof_indices)
+    reset_pose(articulation, meta, dof_indices, spawn_xy, spawn_yaw)
 
 
-def reset_pose(articulation, meta, dof_indices):
-    """Standing pose at the spawn height, at rest (Isaac Lab's reset with the eval env's zero ranges)."""
-    articulation.set_world_poses(positions=[[0.0, 0.0, meta['spawn_height']]], orientations=[[1.0, 0.0, 0.0, 0.0]])
+def reset_pose(articulation, meta, dof_indices, spawn_xy=(0.0, 0.0), spawn_yaw=0.0):
+    """Standing pose at the spawn point and height, at rest (Isaac Lab's reset with the eval env's zero ranges)."""
+    half = spawn_yaw / 2.0
+    articulation.set_world_poses(positions=[[spawn_xy[0], spawn_xy[1], meta['spawn_height']]],
+                                 orientations=[[math.cos(half), 0.0, 0.0, math.sin(half)]])
     articulation.set_velocities(linear_velocities=[[0.0, 0.0, 0.0]], angular_velocities=[[0.0, 0.0, 0.0]])
     articulation.set_dof_positions([meta['default_joint_pos']], dof_indices=dof_indices)
     articulation.set_dof_velocities([[0.0] * len(dof_indices)], dof_indices=dof_indices)

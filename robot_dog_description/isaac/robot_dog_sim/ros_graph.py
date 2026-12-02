@@ -31,10 +31,10 @@ def clock_graph(stage, topic='/clock'):
            ('Context.outputs:context', 'PubClock.inputs:context')])
 
 
-def joint_state_graph(stage, art_path, topic):
+def joint_state_graph(stage, art_path, topic, graph_root='/ROS'):
     fields = ('jointNames', 'jointPositions', 'jointVelocities', 'jointEfforts', 'jointDofTypes',
               'stageMetersPerUnit', 'sensorTime')
-    graph(stage, '/ROS/joint_states',
+    graph(stage, graph_root + '/joint_states',
           [TICK, SIM_TIME, CONTEXT,
            ('ReadJointState', 'isaacsim.sensors.physics.IsaacReadJointState'),
            ('PubJointState', ROS + 'ROS2PublishJointState')],
@@ -63,8 +63,8 @@ def joint_command_graph(stage, art_path, topic):
              for a in ('jointNames', 'positionCommand', 'velocityCommand', 'effortCommand')])
 
 
-def imu_graph(stage, imu_path, topic='/imu', frame_id='imu_link'):
-    graph(stage, '/ROS/imu',
+def imu_graph(stage, imu_path, topic='/imu', frame_id='imu_link', graph_root='/ROS'):
+    graph(stage, graph_root + '/imu',
           [TICK, SIM_TIME, CONTEXT, ('ReadIMU', 'isaacsim.sensors.physics.IsaacReadIMU'),
            ('PubImu', ROS + 'ROS2PublishImu')],
           [('ReadIMU.inputs:imuPrim', [Sdf.Path(imu_path)]), ('ReadIMU.inputs:readGravity', True),
@@ -79,14 +79,15 @@ def imu_graph(stage, imu_path, topic='/imu', frame_id='imu_link'):
 
 
 def camera_graph(stage, cam_path, size, topic='/camera/image_raw', info_topic='/camera/camera_info',
-                 depth_topic='/camera/depth/image_raw', frame_id='camera_optical_link', frame_skip=0):
+                 depth_topic='/camera/depth/image_raw', frame_id='camera_optical_link', frame_skip=0, graph_root='/ROS'):
     """frame_skip: app updates skipped between publishes (2 at the 50 Hz policy rate = ~16.7 Hz).
+    graph_root: where the graphs go ('/ROS', or '/ROS/dog2' for the second dog), as for every graph here.
 
     The depth image (32FC1, metres along the optical axis) comes from the same render product as the colour image,
     so the two share their time stamps and line up pixel for pixel.
     """
     width, height = size
-    graph(stage, '/ROS/camera',
+    graph(stage, graph_root + '/camera',
           [TICK, CONTEXT, RENDER_PRODUCT,
            ('PubImage', ROS + 'ROS2CameraHelper'),
            ('PubDepth', ROS + 'ROS2CameraHelper'),
@@ -113,8 +114,8 @@ def camera_graph(stage, cam_path, size, topic='/camera/image_raw', info_topic='/
            ('Context.outputs:context', 'PubInfo.inputs:context')])
 
 
-def lidar_graph(stage, lidar_path, kind, topic, frame_id='laser_link'):
-    graph(stage, '/ROS/lidar',
+def lidar_graph(stage, lidar_path, kind, topic, frame_id='laser_link', graph_root='/ROS'):
+    graph(stage, graph_root + '/lidar',
           [TICK, CONTEXT, RENDER_PRODUCT, ('PubScan', ROS + 'ROS2RtxLidarHelper')],
           [('RenderProduct.inputs:cameraPrim', [Sdf.Path(lidar_path)]),
            ('PubScan.inputs:type', kind), ('PubScan.inputs:topicName', topic),
