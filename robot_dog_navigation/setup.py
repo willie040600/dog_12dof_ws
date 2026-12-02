@@ -29,6 +29,8 @@ setup(
             'scan_ground_filter_node = robot_dog_navigation.scan_ground_filter_node:main',
             'nav_eval = robot_dog_navigation.nav_eval:main',
             'check_map = robot_dog_navigation.check_map:main',
+            'peer_obstacles_node = robot_dog_navigation.peer_obstacles_node:main',
+            'send_goal = robot_dog_navigation.send_goal:main',
         ],
     },
 )
