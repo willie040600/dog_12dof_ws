@@ -7,7 +7,9 @@ inf_is_valid the costmap's raytracing clears along the inf beams, so the old pos
 import math
 
 BEAMS = 360        # one per degree, angle_min = -pi, angle_increment = 2 pi / BEAMS
-RANGE_MAX = 3.0    # m; the peer layer's raytrace and obstacle range
+RANGE_MAX = 3.0    # m; the farthest hit, and the peer layer's obstacle (marking) range
+SCAN_RANGE_MAX = 3.5  # m; the scan's range_max and the layer's raytrace (clearing) range. Nav2 turns an inf beam into
+                      # range_max - eps: above the marking range it only clears (at 3.0 it marked a 3 m ring)
 RADIUS = 0.30      # m; the dog's footprint (0.44 x 0.32 m) needs a 0.272 m circle
 STALE_AFTER = 1.0  # s without an update before the last pose is called stale
 OVERLAP_RANGE = 0.05  # m; the range of the beams towards a dog that is closer than RADIUS

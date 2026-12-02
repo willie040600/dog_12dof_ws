@@ -139,7 +139,7 @@ local_costmap:
         plugin: nav2_costmap_2d::ObstacleLayer
         enabled: true
         observation_sources: peer
-        peer: {topic: /dog2/peer_scan, data_type: LaserScan, marking: true, clearing: true, inf_is_valid: true, raytrace_max_range: 3.0,
+        peer: {topic: /dog2/peer_scan, data_type: LaserScan, marking: true, clearing: true, inf_is_valid: true, raytrace_max_range: 3.5,
           obstacle_max_range: 3.0, raytrace_min_range: 0.0, obstacle_min_range: 0.0, max_obstacle_height: 2.0}
 global_costmap:
   global_costmap:
@@ -165,7 +165,7 @@ global_costmap:
         plugin: nav2_costmap_2d::ObstacleLayer
         enabled: true
         observation_sources: peer
-        peer: {topic: /dog2/peer_scan, data_type: LaserScan, marking: true, clearing: true, inf_is_valid: true, raytrace_max_range: 3.0,
+        peer: {topic: /dog2/peer_scan, data_type: LaserScan, marking: true, clearing: true, inf_is_valid: true, raytrace_max_range: 3.5,
           obstacle_max_range: 3.0, raytrace_min_range: 0.0, obstacle_min_range: 0.0, max_obstacle_height: 2.0}
 map_saver:
   ros__parameters: {save_map_timeout: 5.0, free_thresh_default: 0.25, occupied_thresh_default: 0.65, map_subscribe_transient_local: true}

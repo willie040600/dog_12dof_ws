@@ -2,7 +2,8 @@ import math
 
 import pytest
 
-from robot_dog_navigation.peer_math import BEAMS, RADIUS, RANGE_MAX, STALE_AFTER, PeerTracker, virtual_scan
+from robot_dog_navigation.peer_math import (BEAMS, RADIUS, RANGE_MAX, SCAN_RANGE_MAX, STALE_AFTER, PeerTracker,
+                                           virtual_scan)
 
 
 def angle(i, beams=BEAMS):
@@ -15,7 +16,12 @@ def beam_at(rel, beams=BEAMS):
 
 
 def test_constants():
-    assert (BEAMS, RANGE_MAX, RADIUS, STALE_AFTER) == (360, 3.0, 0.30, 1.0)
+    assert (BEAMS, RANGE_MAX, RADIUS, STALE_AFTER, SCAN_RANGE_MAX) == (360, 3.0, 0.30, 1.0, 3.5)
+
+
+def test_hits_are_never_beyond_range_max():
+    ranges = virtual_scan((0.0, 0.0, 0.0), (3.2, 0.0))  # the near side at 2.9 m, the circle reaches 3.5 m
+    assert max(r for r in ranges if math.isfinite(r)) <= RANGE_MAX
 
 
 def test_peer_straight_ahead():

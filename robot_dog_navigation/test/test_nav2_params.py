@@ -74,7 +74,17 @@ def test_peer_layer_in_both_costmaps():
             assert layer['plugin'] == 'nav2_costmap_2d::ObstacleLayer' and layer['observation_sources'] == 'peer'
             assert layer['peer']['topic'] == topic and layer['peer']['data_type'] == 'LaserScan'
             assert layer['peer']['clearing'] and layer['peer']['marking'] and layer['peer']['inf_is_valid']
-            assert layer['peer']['raytrace_max_range'] == gen.PEER_RANGE == 3.0
+
+
+def test_inf_beams_clear_but_never_mark():
+    # Nav2 turns an inf range into range_max - eps; if that were within obstacle_max_range every empty beam would
+    # mark a point (measured live: a 3 m ring of obstacles around the dog, no plan to the second bedroom)
+    from robot_dog_navigation.peer_math import RANGE_MAX, SCAN_RANGE_MAX
+    for params in (DOG1, DOG2):
+        for name in ('local_costmap', 'global_costmap'):
+            peer = costmap(params, name)['peer_layer']['peer']
+            assert peer['obstacle_max_range'] == RANGE_MAX == 3.0
+            assert peer['raytrace_max_range'] == SCAN_RANGE_MAX > RANGE_MAX + 0.1
 
 
 def test_collision_monitor_sees_the_peer():

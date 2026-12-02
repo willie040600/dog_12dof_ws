@@ -22,7 +22,9 @@ OUT = os.path.join(HERE, 'nav2_params.yaml')
 FOOTPRINT = '[[0.22, 0.16], [0.22, -0.16], [-0.22, -0.16], [-0.22, 0.16]]'  # body + splayed feet (m)
 LASER_MAX = 15.0  # robot_dog_sim.robot_spec.LIDAR_RANGE
 DOG2_START = (-1.5, 2.0, -math.pi / 2)  # robot_dog_sim.dogs.DOG2_SPAWN (world = map)
-PEER_RANGE = 3.0   # m; peer_math.RANGE_MAX: the virtual scan of the other dog reaches this far
+PEER_RANGE = 3.0   # m; peer_math.RANGE_MAX: the virtual scan's farthest hit, the peer layer's marking range
+PEER_SCAN_MAX = 3.5  # m; peer_math.SCAN_RANGE_MAX: its range_max and clearing range, above the marking range so
+                     # the inf beams (range_max - eps in Nav2) clear without marking
 
 
 def walk(node, fn):
@@ -112,7 +114,7 @@ def for_dog(base, prefix, peer_topic, start):
         # its own layer, so the virtual scan's clearing beams never clear what the LiDAR marked
         c['peer_layer'] = {'plugin': 'nav2_costmap_2d::ObstacleLayer', 'enabled': True, 'observation_sources': 'peer',
                            'peer': {'topic': peer_topic, 'data_type': 'LaserScan', 'marking': True, 'clearing': True,
-                                    'inf_is_valid': True, 'raytrace_max_range': PEER_RANGE,
+                                    'inf_is_valid': True, 'raytrace_max_range': PEER_SCAN_MAX,
                                     'obstacle_max_range': PEER_RANGE, 'raytrace_min_range': 0.0,
                                     'obstacle_min_range': 0.0, 'max_obstacle_height': 2.0}}
     m = p['collision_monitor']['ros__parameters']

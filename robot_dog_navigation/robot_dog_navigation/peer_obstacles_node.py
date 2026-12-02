@@ -17,7 +17,7 @@ from sensor_msgs.msg import LaserScan
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformException
 
-from robot_dog_navigation.peer_math import BEAMS, RANGE_MAX, PeerTracker, virtual_scan
+from robot_dog_navigation.peer_math import BEAMS, SCAN_RANGE_MAX, PeerTracker, virtual_scan
 
 DOGS = ((1, ''), (2, '/dog2'))  # (index, topic prefix)
 PERIOD = 0.1  # s
@@ -79,7 +79,7 @@ class PeerObstacles(Node):
             scan.angle_increment = 2.0 * math.pi / BEAMS
             scan.angle_min = -math.pi
             scan.angle_max = -math.pi + (BEAMS - 1) * scan.angle_increment
-            scan.range_min, scan.range_max = 0.0, RANGE_MAX
+            scan.range_min, scan.range_max = 0.0, SCAN_RANGE_MAX
             scan.ranges = virtual_scan(own, self.trackers[other].current(now)[0])
             self.pubs[index].publish(scan)
 
