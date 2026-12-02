@@ -3,8 +3,10 @@
 The LiDARs scan above the dogs' bodies, so this node reads both dogs' map -> base_footprint (the first dog's TF on
 /tf, the second's on /dog2/tf) and publishes, for each, a virtual 360-degree scan of the other (peer_math):
 /peer_scan for the first dog, /dog2/peer_scan for the second, frame base_footprint, 10 Hz.
-No pose of the other dog yet: an all-clear scan. Its pose older than 1 s: the last pose, with a warning. The scans
-never stop, so collision_monitor never stops a dog for a source without data.
+No pose of the other dog yet: an all-clear scan. Its pose older than 1 s: the last pose, with a warning. So once a dog
+has a pose of its own, its scan never stops and collision_monitor never stops it for a source without data. A dog
+with no pose of its own (before its AMCL is up) gets no scan: there is no frame to put it in, and it is not
+navigating then anyway.
 """
 import math
 

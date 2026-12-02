@@ -2,8 +2,8 @@ import math
 
 import pytest
 
-from robot_dog_navigation.peer_math import (BEAMS, RADIUS, RANGE_MAX, SCAN_RANGE_MAX, STALE_AFTER, PeerTracker,
-                                           virtual_scan)
+from robot_dog_navigation.peer_math import (BEAMS, MIN_HIT, RADIUS, RANGE_MAX, SCAN_RANGE_MAX, STALE_AFTER,
+                                           PeerTracker, virtual_scan)
 
 
 def angle(i, beams=BEAMS):
@@ -57,14 +57,22 @@ def test_overlapping_marks_towards_the_peer():
     for i, r in enumerate(ranges):
         a = angle(i)
         if abs(a) < math.pi / 2 - 1e-9:
-            assert r == pytest.approx(0.05), a
+            assert r == pytest.approx(MIN_HIT), a
         elif abs(a) > math.pi / 2 + 1e-9:
             assert math.isinf(r), a
 
 
 def test_same_position_marks_ahead():
     ranges = virtual_scan((0.0, 0.0, 0.0), (0.0, 0.0))
-    assert ranges[beam_at(0.0)] == pytest.approx(0.05)
+    assert ranges[beam_at(0.0)] == pytest.approx(MIN_HIT)
+
+
+def test_hits_stay_outside_the_own_footprint():
+    # a point inside the dog's own footprint makes collision_monitor stop it whatever way it moves, so two dogs
+    # this close would hold each other for good; just outside it, moving away is allowed and moving closer is not
+    assert MIN_HIT >= math.hypot(0.22, 0.16)
+    ranges = virtual_scan((0.0, 0.0, 0.0), (0.45, 0.0))  # the near side of the circle at 0.15 m
+    assert min(r for r in ranges if math.isfinite(r)) == pytest.approx(MIN_HIT)
 
 
 def test_never_seen_is_all_clear_and_still_published():

@@ -12,7 +12,9 @@ SCAN_RANGE_MAX = 3.5  # m; the scan's range_max and the layer's raytrace (cleari
                       # range_max - eps: above the marking range it only clears (at 3.0 it marked a 3 m ring)
 RADIUS = 0.30      # m; the dog's footprint (0.44 x 0.32 m) needs a 0.272 m circle
 STALE_AFTER = 1.0  # s without an update before the last pose is called stale
-OVERLAP_RANGE = 0.05  # m; the range of the beams towards a dog that is closer than RADIUS
+MIN_HIT = 0.30     # m; no hit nearer than this: just outside the dog's own footprint (0.272 m to its corners). A point
+                   # inside it makes collision_monitor stop the dog whichever way it moves, so two dogs that came
+                   # this close would hold each other for good; outside it, moving away is allowed, moving closer not
 
 
 def _wrap(a):
@@ -33,7 +35,7 @@ def virtual_scan(observer, peer, radius=RADIUS, beams=BEAMS, range_max=RANGE_MAX
         bearing = math.atan2(dy, dx) if dist > 1e-9 else yaw
         for i in range(beams):
             if abs(_wrap(yaw - math.pi + i * 2.0 * math.pi / beams - bearing)) <= math.pi / 2:
-                ranges[i] = OVERLAP_RANGE
+                ranges[i] = MIN_HIT
         return ranges
     for i in range(beams):
         a = yaw - math.pi + i * 2.0 * math.pi / beams
@@ -44,7 +46,7 @@ def virtual_scan(observer, peer, radius=RADIUS, beams=BEAMS, range_max=RANGE_MAX
             continue
         r = along - math.sqrt(radius * radius - across2)
         if r <= range_max:
-            ranges[i] = r
+            ranges[i] = max(r, MIN_HIT)
     return ranges
 
 
