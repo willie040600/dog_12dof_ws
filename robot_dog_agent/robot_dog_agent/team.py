@@ -96,13 +96,16 @@ class Mission:
             self._check()
             if not self.budget.spend():
                 self._log('模型請求用完了（%d 次），改用預設做法' % self.budget.limit, dog.key)
+                self._drop_unanswered(dog, results)
                 return acted
             try:
                 reply = dog.llm.send(text=text, results=results)
             except Exception as e:  # the message of a client error is written for the user; others: the class only
                 self._log('%s 的模型出錯：%s' % (dog.name, e if type(e).__name__ == 'GeminiError' else type(e).__name__),
                           dog.key)
+                dog.llm.reset()
                 return acted
+            results = None
             self._check()
             if not reply.calls:
                 if reply.text.strip() and not acted:
@@ -118,7 +121,15 @@ class Mission:
                     acted = acted or result.get('status') in ('ok', 'reached')
                 results.append((call, result))
             text = None
+        self._drop_unanswered(dog, results)
         return acted
+
+    @staticmethod
+    def _drop_unanswered(dog, results):
+        """The conversation ends in tool calls whose results were never sent: the server would refuse its next turn
+        (HTTP 400, which the client answers with a silent, uncounted resend), so start this dog's next turn afresh."""
+        if results is not None:
+            dog.llm.reset()
 
     @staticmethod
     def _message(args):

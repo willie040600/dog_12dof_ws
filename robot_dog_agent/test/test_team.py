@@ -433,3 +433,18 @@ def test_session_reports_a_mission_that_crashes(tmp_path):
     s.submit('幫我找洗衣機')
     assert any(e.kind == 'log' and '出錯' in e.text and 'ValueError' in e.text for e in events)
     assert s.state == 'idle'
+
+
+def test_a_turn_ending_with_unsent_results_starts_the_dog_afresh(tmp_path):
+    bad = {'mine': list(POINT_IDS[:6]), 'yours': list(POINT_IDS[6:]), 'message': '分'}
+    llm1 = ScriptedLLM([Reply('', [Call(str(i), 'propose_split', bad)]) for i in range(4)])
+    m, d1, d2, _, events = team(tmp_path, llm1=llm1)
+    m.run('幫我找腳踏車')
+    assert len([s for s in llm1.sends if s[0] and 'propose_split' in s[0]]) == 1
+    assert llm1.resets >= 2  # once after the turn (its last results were never sent), once at the end
+
+
+def test_budget_ending_after_calls_starts_the_dog_afresh(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, budget=Budget(2))  # the extract, then propose_split's call: no room for results
+    m.run('幫我找腳踏車')
+    assert d1.llm.resets >= 2
