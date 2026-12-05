@@ -327,3 +327,37 @@ def test_a_failure_now_and_then_does_not_stop_a_survey(tmp_path):
     t, _, _, _ = eye_box(tmp_path, script=[RuntimeError('x'), [], RuntimeError('x'), RuntimeError('x'), []])
     r = t.call('survey', {})
     assert r['status'] == 'ok' and r['failed_looks'] == 3
+
+
+def test_search_only_given_points_near_first(tmp_path):
+    robot = FakeRobot((3.5, 0.3, 0.0))                     # at the dining table
+    t, _, eyes, _ = eye_box(tmp_path, robot=robot)
+    r = t.search('鋼琴', ['start', 'kitchen', 'dining_table'])
+    assert r['status'] == 'not_found' and r['checked'] == ['dining_table', 'kitchen', 'start']
+    assert r['unreachable'] == [] and r['looks'] == 12 and eyes.targets == ['鋼琴'] * 12
+
+
+def test_search_stops_before_next_point(tmp_path):
+    t, robot, eyes, _ = eye_box(tmp_path)
+    stop = []
+    r = t.search('鋼琴', ['start', 'kitchen', 'dining_table'], should_stop=lambda: bool(stop),
+                 on_point=lambda point, outcome: stop.append(point))
+    assert r['status'] == 'stopped' and r['checked'] == ['start'] and len(eyes.targets) == 4
+
+
+def test_search_reports_each_point(tmp_path):
+    washer = Seen('洗衣機', 3.4, 2.6, 1.5, 0.6)
+    # going to start, three turns there, then the way to the kitchen fails
+    robot = FakeRobot(results=[NavResult('reached', '', 1.0)] * 4 + [NavResult('failed', 'no path', 1.0)])
+    t, _, _, _ = eye_box(tmp_path, robot=robot, script=[[], [], [], [], [washer]])
+    seen = []
+    r = t.search('洗衣機', ['start', 'second_bedroom', 'kitchen'], on_point=lambda p, o: seen.append((p, o)))
+    assert seen == [('start', 'not_here'), ('kitchen', 'unreachable'), ('second_bedroom', 'found')]
+    assert r['status'] == 'reached' and r['name'] == '洗衣機' and r['unreachable'] == ['kitchen']
+    assert r['checked'] == ['start', 'second_bedroom'] and (r['object_x'], r['object_y']) == (3.4, 2.6)
+
+
+def test_search_four_looks_per_point(tmp_path):
+    t, _, eyes, _ = eye_box(tmp_path)
+    r = t.search('鋼琴', ['start', 'kitchen'], looks_per_point=4)
+    assert r['looks'] == 8 and len(eyes.targets) == 8

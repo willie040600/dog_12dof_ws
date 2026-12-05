@@ -279,31 +279,60 @@ class Toolbox:
         name = args.get('name')
         if not isinstance(name, str) or not name.strip():
             raise BadArguments('name must be the thing to look for')
-        name, looks = name.strip(), 0
+        r = self.search(name.strip(), [p.id for p in places.PLACES], max_looks=MAX_LOOKS)
+        if r['status'] == 'not_found':
+            return {'status': 'not_found', 'reason': 'looked from every observation point', 'looks': r['looks']}
+        if r['status'] in ('canceled', 'error'):
+            return {k: v for k, v in r.items() if k in ('status', 'reason')}
+        out = {k: v for k, v in r.items() if k not in ('checked', 'unreachable', 'looks', 'name', 'object_x', 'object_y')}
+        return out
+
+    def search(self, target, point_ids, should_stop=lambda: False, on_point=None, looks_per_point=TURNS,
+               max_looks=None):
+        """Look for target from the given observation points, nearest first, then walk next to it (spec 2026-12-05,
+        3.4). should_stop() is asked before each next point (the partner found it); on_point(point_id, outcome)
+        follows each point with 'not_here', 'unreachable' or 'found'. Returns a dict with 'status' (the walk's
+        status when found, 'not_found', 'stopped', 'canceled' or 'error'), 'checked', 'unreachable', 'looks'."""
         self._failed_in_a_row = 0
-        order = sorted(places.PLACES, key=lambda p: math.hypot(p.x - pose[0], p.y - pose[1]))
+        start = self.robot.pose()
+        order = sorted((places.find_place(p) for p in point_ids),
+                       key=lambda p: math.hypot(p.x - start[0], p.y - start[1]))
+        checked, unreachable, looks = [], [], 0
+        def tally(**extra):
+            return {**extra, 'checked': checked, 'unreachable': unreachable, 'looks': looks}
         for place in order:
-            if looks >= MAX_LOOKS:
+            if max_looks is not None and looks >= max_looks:
                 break
-            here = self.robot.pose()
-            went = self._navigate(here, (place.x, place.y, place.yaw))
+            if should_stop():
+                return tally(status='stopped')
+            went = self._navigate(self.robot.pose(), (place.x, place.y, place.yaw))
             if went['status'] == 'canceled':
-                return {'status': 'canceled', 'reason': 'canceled by the user'}
+                return tally(status='canceled', reason='canceled by the user')
             if went['status'] != 'reached':
+                unreachable.append(place.id)
+                if on_point:
+                    on_point(place.id, 'unreachable')
                 continue
-            seen, status = self._look_four_ways(name, MAX_LOOKS - looks)
+            budget = looks_per_point if max_looks is None else min(looks_per_point, max_looks - looks)
+            seen, status = self._look_four_ways(target, budget)
             looks += len(seen)
             if status == 'failing':
-                return self._failing()
+                return tally(**self._failing())
             if status == 'canceled':
-                return {'status': 'canceled', 'reason': 'canceled by the user'}
+                return tally(status='canceled', reason='canceled by the user')
+            checked.append(place.id)
             if status == 'found':
+                if on_point:
+                    on_point(place.id, 'found')
                 here = self.robot.pose()
                 nearest = min(seen[-1], key=lambda s: math.hypot(s.x - here[0], s.y - here[1]))
                 item = next(i for i in self.eyes.memory.items if i.name == nearest.name
                             and math.hypot(i.x - nearest.x, i.y - nearest.y) <= MERGE_DISTANCE)
-                return {**self._go_near(here, item), 'found_at': place.id}
-        return {'status': 'not_found', 'reason': 'looked from every observation point', 'looks': looks}
+                return tally(**self._go_near(here, item), found_at=place.id, name=item.name,
+                             object_x=item.x, object_y=item.y)
+            if on_point:
+                on_point(place.id, 'not_here')
+        return tally(status='not_found')
 
     def _forget_objects(self, args, pose):
         self.eyes.memory.clear()
