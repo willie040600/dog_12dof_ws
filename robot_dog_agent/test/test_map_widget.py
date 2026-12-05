@@ -138,3 +138,16 @@ def test_objects_are_drawn():
     px, py = w.view.to_pixel(0.0, -0.75)
     colour = picture.pixelColor(round(px), round(py))
     assert colour.red() > 200 and colour.blue() < 100            # orange
+
+
+def test_map_widget_draws_second_dog_and_zones():
+    w = widget()
+    w.set_pose((0.0, 0.0, 0.0))
+    w.set_pose2((-1.5, 2.0, -math.pi / 2))
+    w.set_zones({'kitchen': 'dog2', 'master_bedroom': 'dog1'})
+    w.set_path2([(-1.5, 2.0), (-1.0, 1.0)])
+    assert not w.grab().isNull()
+    assert w.pose2 == (-1.5, 2.0, -math.pi / 2) and w.zones == {'kitchen': 'dog2', 'master_bedroom': 'dog1'}
+    assert w.path2 == [(-1.5, 2.0), (-1.0, 1.0)]
+    w.set_zones({})
+    assert w.zones == {}

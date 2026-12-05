@@ -355,3 +355,82 @@ class Mission:
             self._say(dog.key, 'you', '我們都沒找到%s。' % target + facts)
         for d in self.dogs.values():
             self._state(d, '待命')
+
+
+def in_thread(fn):
+    thread = threading.Thread(target=fn, daemon=True)
+    thread.start()
+    return thread
+
+
+class TeamSession:
+    """One command at a time for the team window, run off the UI thread; everything is told to on_event(Event).
+    robots {key: robot}; agents {key: agent.Agent} for commands to one dog; new_mission(emit) -> Mission.
+    State changes go out as Event('state', None, None, 'busy' | 'idle' | 'starting' | 'failed')."""
+
+    def __init__(self, robots, agents, new_mission, run=in_thread, state='idle'):
+        self.robots, self.agents, self.new_mission, self._run = robots, agents, new_mission, run
+        self.on_event = lambda event: None
+        self.state, self._mission, self._job = state, None, None
+
+    def _emit(self, event):
+        self.on_event(event)
+
+    def set_state(self, state):
+        self.state = state
+        self._emit(Event('state', None, None, state))
+
+    def submit(self, text):
+        """Start a command; False when there is nothing to send or the team is not idle."""
+        text = text.strip()
+        if not text or self.state != 'idle':
+            return False
+        for robot in self.robots.values():
+            robot.clear_cancel()  # a Stop left over from the last command must not hit this one
+        kind, rest = route(text)
+        self.set_state('busy')
+
+        def job():
+            try:
+                if kind == 'search':
+                    self._mission = self.new_mission(self._emit)
+                    self._mission.run(text)
+                else:
+                    self._emit(Event('user', 'you', None, text))
+                    try:
+                        reply = self.agents[kind].ask(rest or text)
+                        self._emit(Event('say', kind, 'you', reply))
+                    except Exception as e:
+                        message = str(e) if type(e).__name__ == 'GeminiError' else type(e).__name__
+                        self._emit(Event('log', kind, None, '出錯了：%s' % message))
+            finally:
+                self._mission = None
+                self.set_state('idle')
+        self._job = self._run(job)
+        return True
+
+    def stop(self):
+        if self.state != 'busy':
+            return
+        mission = self._mission
+        if mission is not None:
+            mission.stop()
+        for robot in self.robots.values():
+            robot.cancel()
+
+    def pose(self, key):
+        try:
+            return self.robots[key].pose(wait=0)
+        except (RuntimeError, TypeError):
+            return None
+
+    def shutdown(self, timeout=10.0):
+        """Cancel and wait for the running command; False when it did not end in time."""
+        self.stop()
+        for robot in self.robots.values():
+            robot.cancel()
+        if self._job is not None:
+            self._job.join(timeout)
+            if self._job.is_alive():
+                return False
+        return True

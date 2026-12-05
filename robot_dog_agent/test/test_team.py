@@ -246,3 +246,78 @@ def test_budget_exhausted_uses_defaults(tmp_path):
     assert m.budget.used <= 3
     assert any(e.kind == 'log' and '預設' in e.text for e in events)
     assert d1.robot.goals  # the partner still walked over by default
+
+
+class FakeAgent:
+    def __init__(self, reply='好的'):
+        self.asked, self.reply = [], reply
+
+    def ask(self, text):
+        self.asked.append(text)
+        return self.reply
+
+
+def sync(fn):
+    fn()
+
+    class Done:
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
+    return Done()
+
+
+def session(tmp_path, missions=None):
+    from robot_dog_agent.team import TeamSession
+    r1, r2 = FakeRobot(), FakeRobot((-1.5, 2.0, 0.0))
+    agents = {'dog1': FakeAgent('狗1 好'), 'dog2': FakeAgent('狗2 好')}
+    ran = missions if missions is not None else []
+
+    class FakeMission:
+        def __init__(self, emit):
+            self.emit = emit
+
+        def run(self, text):
+            ran.append(text)
+
+        def stop(self):
+            ran.append('stop')
+    s = TeamSession({'dog1': r1, 'dog2': r2}, agents, FakeMission, run=sync)
+    events = []
+    s.on_event = events.append
+    return s, agents, ran, events, (r1, r2)
+
+
+def test_session_routes_dog2_command(tmp_path):
+    s, agents, ran, events, _ = session(tmp_path)
+    assert s.submit('狗2，去廚房')
+    assert agents['dog2'].asked == ['去廚房'] and agents['dog1'].asked == [] and ran == []
+    assert Event('say', 'dog2', 'you', '狗2 好') in events
+    assert s.state == 'idle'
+
+
+def test_session_search_runs_a_mission(tmp_path):
+    s, agents, ran, events, _ = session(tmp_path)
+    assert s.submit('幫我找洗衣機')
+    assert ran == ['幫我找洗衣機'] and agents['dog1'].asked == []
+    states = [e.text for e in events if e.kind == 'state' and e.speaker is None]
+    assert states == ['busy', 'idle']
+
+
+def test_session_refuses_while_busy_and_clears_cancel(tmp_path):
+    s, _, _, _, (r1, r2) = session(tmp_path)
+    s.state = 'busy'
+    assert not s.submit('去廚房')
+    s.state = 'idle'
+    r1.cancel(); r2.cancel()
+    s.submit('去廚房')
+    assert not r1._cancel and not r2._cancel
+
+
+def test_session_stop_cancels_both(tmp_path):
+    s, _, _, _, (r1, r2) = session(tmp_path)
+    s.state = 'busy'
+    s.stop()
+    assert r1._cancel and r2._cancel
