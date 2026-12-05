@@ -14,7 +14,7 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from robot_dog_agent.nav_calls import wait_future
-from robot_dog_agent.robot import CANCELED, NavResult, turn_in_place
+from robot_dog_agent.robot import CANCELED, NavResult, Nav2NotUp, turn_in_place
 from robot_dog_navigation.nav_eval import make_pose, sim_seconds, yaw_of
 
 PROGRESS_PERIOD = 2.0  # s of wall time between on_progress calls
@@ -33,10 +33,11 @@ class Nav2Robot:
     namespace: '' for the first dog, 'dog2' for the second (its Nav2 under /dog2, its TF on /dog2/tf).
     nav_lock: shared by robots in one process. BasicNavigator spins its node on rclpy's global executor, which two
         threads must not do at once, so every call that spins holds it; they are all short.
-    wait_nav2: wall seconds to wait for Nav2 before RuntimeError (None: for ever, as before).
+    wait_nav2: wall seconds to wait for Nav2 before Nav2NotUp (None: for ever, as before).
+    own_rclpy: False when other parts of the process use rclpy too: a failed start then leaves it up.
     """
 
-    def __init__(self, timeout=120.0, namespace='', nav_lock=None, wait_nav2=None):
+    def __init__(self, timeout=120.0, namespace='', nav_lock=None, wait_nav2=None, own_rclpy=True):
         # no rclpy SIGINT handler: Ctrl+C must reach go_to as KeyboardInterrupt instead of shutting rclpy down
         if not rclpy.ok():  # the window starts rclpy itself, for the camera
             rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
@@ -64,7 +65,7 @@ class Nav2Robot:
             self.node.get_logger().set_level(LoggingSeverity.WARN)  # from here on they would clutter the chat
             self.pose(wait=LOCALIZATION_WAIT)
         except BaseException:
-            self.close()  # else the TF thread keeps the process alive after the error
+            self.close(shutdown=own_rclpy)  # else the TF thread keeps the process alive after the error
             raise
 
     def _wait_for_nav2(self):
@@ -76,7 +77,7 @@ class Nav2Robot:
         try:
             while True:
                 if deadline is not None and time.monotonic() > deadline:
-                    raise RuntimeError('等不到%s的 Nav2（%.0f 秒）' % (' /' + self.namespace if self.namespace else '',
+                    raise Nav2NotUp('等不到%s的 Nav2（%.0f 秒）' % (' /' + self.namespace if self.namespace else '',
                                                                self.wait_nav2))
                 if not client.wait_for_service(timeout_sec=1.0):
                     self.node.get_logger().info('bt_navigator/get_state service not available, waiting...')

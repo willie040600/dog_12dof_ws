@@ -16,7 +16,7 @@ from robot_dog_agent import chat, places, tools
 from robot_dog_agent.agent import Agent
 from robot_dog_agent.gemini import GeminiClient
 from robot_dog_agent.objects import MEMORY_PATH, ObjectMemory
-from robot_dog_agent.robot import FakeRobot
+from robot_dog_agent.robot import FakeRobot, Nav2NotUp
 from robot_dog_agent.team import Dog, Event, Mission, TeamSession
 from robot_dog_agent.team_tools import (FINDER_TOOLS, PARTNER_TOOLS, PLANNER_TOOLS, RESPONDER_TOOLS,
                                         SUMMARY_TOOLS)
@@ -27,6 +27,16 @@ WAIT = 60.0  # s for the second dog's simulator topics and for each Nav2
 READY = '可以開始了：說「幫我找 X」讓兩隻一起找；「狗2 …」只叫狗2；其他句子給狗1。'
 NO_SIM_DOG2 = '模擬器沒有第二隻狗：請用 robot_dog_nav_sim.py --dogs 2 開模擬器。'
 NO_NAV2_DOG2 = 'nav.launch.py 沒有第二隻狗的 Nav2：請用 ros2 launch robot_dog_navigation nav.launch.py dogs:=2。'
+NO_NAV2 = '等不到%s的 Nav2：nav.launch.py 開了嗎？'
+NOT_LOCALIZED = '%s的 Nav2 起來了，但還沒有定位好（%s）。請確認 nav.launch.py 正常執行。'
+
+
+def start_failure(error, key):
+    """What to tell the user when the dog `key` could not start: Nav2 never came up, or no pose."""
+    name = '狗1' if key == 'dog1' else '狗2'
+    if isinstance(error, Nav2NotUp):
+        return NO_NAV2_DOG2 if key == 'dog2' else NO_NAV2 % name
+    return NOT_LOCALIZED % (name, error)
 TEAM_INSTRUCTION = """你是公寓裡的機器狗「%s」，夥伴是「%s」。你們一起幫使用者找東西。
 你只能透過工具說話：每個工具的 message 就是你說的話，用繁體中文，一兩句，像對隊友說話；地點名稱和座標由程式補上，不要自己寫。
 每次只用提示裡說的那個工具。"""
@@ -86,12 +96,15 @@ def create(args, api_key, make_llm=None, memory_path=None):
             finally:
                 probe.destroy_node()
             lock = threading.Lock()
-            r1 = Nav2Robot(nav_lock=lock, wait_nav2=WAIT)
             try:
-                r2 = Nav2Robot(namespace='dog2', nav_lock=lock, wait_nav2=WAIT)
-            except RuntimeError:
+                r1 = Nav2Robot(nav_lock=lock, wait_nav2=WAIT, own_rclpy=False)
+            except RuntimeError as e:
+                raise RuntimeError(start_failure(e, 'dog1')) from None
+            try:
+                r2 = Nav2Robot(namespace='dog2', nav_lock=lock, wait_nav2=WAIT, own_rclpy=False)
+            except RuntimeError as e:
                 r1.close(shutdown=False)
-                raise RuntimeError(NO_NAV2_DOG2) from None
+                raise RuntimeError(start_failure(e, 'dog2')) from None
             eyes = {}
             for key, robot, cam in (('dog1', r1, cam1), ('dog2', r2, cam2)):
                 vision = GeminiClient(api_key, getattr(args, 'vision_model', chat.VISION_MODEL), '', [],

@@ -25,6 +25,10 @@ def turn_in_place(pose, x, y, yaw):
     return math.pi - (math.pi - (yaw - pose[2])) % (2.0 * math.pi)
 
 
+class Nav2NotUp(RuntimeError):
+    """Nav2 did not become active in time (nav2_robot.Nav2Robot wait_nav2)."""
+
+
 class FakeRobot:
     """Arrives at once. `results` are returned by go_to in turn before that; only 'reached' moves the robot."""
 

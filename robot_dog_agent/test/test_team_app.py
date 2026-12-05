@@ -83,3 +83,12 @@ def test_module_does_not_import_ros():
                          env=env, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == '[]'
+
+
+def test_start_failure_messages():
+    from robot_dog_agent.robot import Nav2NotUp
+    assert team_app.start_failure(Nav2NotUp('x'), 'dog2') == team_app.NO_NAV2_DOG2
+    m = team_app.start_failure(RuntimeError('no transform from map to base_footprint yet'), 'dog2')
+    assert '狗2' in m and '定位' in m and 'no transform' in m
+    m1 = team_app.start_failure(Nav2NotUp('x'), 'dog1')
+    assert 'Nav2' in m1 and '狗1' in m1
