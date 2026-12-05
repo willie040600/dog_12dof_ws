@@ -51,8 +51,16 @@ class Budget:
             return True
 
 
-class Stopped(Exception):
-    pass
+class Stopped(BaseException):
+    """The user pressed Stop. A BaseException, so the handlers of model and tool errors let it through."""
+
+
+def interruptible_sleep(event):
+    """A sleep for GeminiClient's retry waits that ends with Stopped as soon as event is set (Stop pressed)."""
+    def sleep(seconds):
+        if event.wait(seconds):
+            raise Stopped()
+    return sleep
 
 
 class Mission:
@@ -73,6 +81,9 @@ class Mission:
         self._stopped = True
         for dog in self.dogs.values():
             dog.robot.cancel()
+        if not self._stop_logged:  # at once: a model answer or a retry wait may hold the mission a while longer
+            self._stop_logged = True
+            self._log('已停止')
 
     def _check(self):
         if self._stopped:
@@ -445,6 +456,7 @@ class TeamSession:
         self.robots, self.agents, self.new_mission, self._run = robots, agents, new_mission, run
         self.on_event = lambda event: None
         self.state, self._mission, self._job = state, None, None
+        self.stop_event = threading.Event()  # set by Stop: ends the model clients' retry waits (interruptible_sleep)
 
     def _emit(self, event):
         self.on_event(event)
@@ -460,6 +472,7 @@ class TeamSession:
             return False
         for robot in self.robots.values():
             robot.clear_cancel()  # a Stop left over from the last command must not hit this one
+        self.stop_event.clear()
         kind, rest = route(text)
         self.set_state('busy')
 
@@ -477,6 +490,8 @@ class TeamSession:
                     try:
                         reply = self.agents[kind].ask(rest or text)
                         self._emit(Event('say', kind, 'you', reply))
+                    except Stopped:
+                        self._emit(Event('log', kind, None, '已停止'))
                     except Exception as e:
                         message = str(e) if type(e).__name__ == 'GeminiError' else type(e).__name__
                         self._emit(Event('log', kind, None, '出錯了：%s' % message))
@@ -489,6 +504,7 @@ class TeamSession:
     def stop(self):
         if self.state != 'busy':
             return
+        self.stop_event.set()
         mission = self._mission
         if mission is not None:
             mission.stop()

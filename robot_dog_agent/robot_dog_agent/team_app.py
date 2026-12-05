@@ -17,7 +17,7 @@ from robot_dog_agent.agent import Agent
 from robot_dog_agent.gemini import GeminiClient
 from robot_dog_agent.objects import MEMORY_PATH, ObjectMemory
 from robot_dog_agent.robot import FakeRobot, Nav2NotUp
-from robot_dog_agent.team import Dog, Event, Mission, TeamSession
+from robot_dog_agent.team import Dog, Event, Mission, TeamSession, interruptible_sleep
 from robot_dog_agent.team_tools import (FINDER_TOOLS, PARTNER_TOOLS, PLANNER_TOOLS, RESPONDER_TOOLS,
                                         SUMMARY_TOOLS)
 
@@ -54,7 +54,9 @@ def create(args, api_key, make_llm=None, memory_path=None):
     from robot_dog_agent.team_gui import TeamWindow
     session = TeamSession({}, {}, None, state='starting')
     log = lambda text, key=None: session.on_event(Event('log', key, None, text))  # noqa: E731
-    make_llm = make_llm or (lambda system, decls: GeminiClient(api_key, args.model, system, decls, say=log))
+    stop_sleep = interruptible_sleep(session.stop_event)  # Stop ends a client's wait between retries
+    make_llm = make_llm or (lambda system, decls: GeminiClient(api_key, args.model, system, decls, say=log,
+                                                               sleep=stop_sleep))
     # --no-robot has no eyes: its memory goes to a scratch file, not the real dogs' memory
     memory = ObjectMemory(memory_path or (os.path.join(tempfile.gettempdir(), 'robot_dog_team_objects.json')
                                           if args.no_robot else MEMORY_PATH))
@@ -108,7 +110,7 @@ def create(args, api_key, make_llm=None, memory_path=None):
             eyes = {}
             for key, robot, cam in (('dog1', r1, cam1), ('dog2', r2, cam2)):
                 vision = GeminiClient(api_key, getattr(args, 'vision_model', chat.VISION_MODEL), '', [],
-                                      say=lambda text, k=key: log(text, k))
+                                      say=lambda text, k=key: log(text, k), sleep=stop_sleep)
                 eyes[key] = Eyes(lambda c=cam, r=robot: c.snapshot(r.tf_buffer), vision.ask_image, memory)
             return r1, r2, eyes
 

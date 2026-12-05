@@ -483,3 +483,53 @@ def test_photos_stay_within_32_after_a_memory_check(tmp_path):
     m.run('幫我找洗衣機')
     assert d1.toolbox.eyes.looks + d2.toolbox.eyes.looks <= 32
     assert d1.toolbox.eyes.looks + d2.toolbox.eyes.looks >= 28  # the search still used what was left
+
+
+def test_stop_is_logged_at_once(tmp_path):
+    slow = AutoLLM(delay=0.6)
+    m, d1, d2, _, events = team(tmp_path, llm1=slow)
+    t = threading.Thread(target=m.run, args=('幫我找洗衣機',))
+    t.start()
+    time.sleep(0.1)
+    m.stop()
+    assert any(e.kind == 'log' and e.text == '已停止' for e in events)  # before the model answers
+    t.join(5)
+    assert len([e for e in events if e.kind == 'log' and e.text == '已停止']) == 1
+
+
+def test_retry_waits_end_on_stop():
+    from robot_dog_agent.team import Stopped, interruptible_sleep
+    event = threading.Event()
+    sleep = interruptible_sleep(event)
+    sleep(0.01)  # not stopped: just waits
+    threading.Timer(0.1, event.set).start()
+    t0 = time.monotonic()
+    try:
+        sleep(5.0)
+        raise AssertionError('should have been interrupted')
+    except Stopped:
+        pass
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_session_stop_event(tmp_path):
+    s, _, _, _, _ = session(tmp_path)
+    s.state = 'busy'
+    s.stop()
+    assert s.stop_event.is_set()
+    s.state = 'idle'
+    s.submit('去廚房')
+    assert not s.stop_event.is_set()
+
+
+def test_session_single_dog_command_stopped(tmp_path):
+    from robot_dog_agent.team import Stopped, TeamSession
+
+    class StoppedAgent:
+        def ask(self, text):
+            raise Stopped()
+    s = TeamSession({'dog1': FakeRobot(), 'dog2': FakeRobot()}, {'dog1': StoppedAgent()}, None, run=sync)
+    events = []
+    s.on_event = events.append
+    s.submit('去廚房')
+    assert any(e.kind == 'log' and '已停止' in e.text for e in events) and s.state == 'idle'
