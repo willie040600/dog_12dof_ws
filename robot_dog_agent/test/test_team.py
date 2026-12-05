@@ -1,3 +1,4 @@
+import json
 import math
 import threading
 import time
@@ -533,3 +534,32 @@ def test_session_single_dog_command_stopped(tmp_path):
     s.on_event = events.append
     s.submit('去廚房')
     assert any(e.kind == 'log' and '已停止' in e.text for e in events) and s.state == 'idle'
+
+
+def states(events, key):
+    return [e.text for e in events if e.kind == 'state' and e.speaker == key]
+
+
+def test_status_shows_split_pictures_and_waiting(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, on_look2=lambda n: time.sleep(0.01))
+    m.run('幫我找腳踏車')
+    for key in ('dog1', 'dog2'):
+        assert '分工中' in states(events, key)
+        assert any('第 1 張照片' in t for t in states(events, key))
+    assert '等待夥伴' in states(events, 'dog1')
+
+
+def test_found_thing_is_a_target_on_the_map(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    targets = [json.loads(e.text) for e in events if e.kind == 'target']
+    assert targets[0] == [2.5, -1.1] and targets[-1] is None
+
+
+def test_session_progress_keeps_the_activity(tmp_path):
+    s, _, _, events, _ = session(tmp_path)
+    s._emit(Event('state', 'dog2', None, '走向狗1'))
+    s.progress('dog2', 1.23)
+    assert events[-1] == Event('state', 'dog2', None, '走向狗1，剩 1.2 m')
+    s.progress('dog2', 0.0)  # no path yet: nothing to add
+    assert events[-1] == Event('state', 'dog2', None, '走向狗1，剩 1.2 m')

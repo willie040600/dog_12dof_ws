@@ -16,7 +16,7 @@ from robot_dog_agent import places
 from robot_dog_agent.team_tools import (check_split, default_split, found_facts, meeting_spot, short_name,
                                         split_facts)
 
-Event = namedtuple('Event', 'kind speaker listener text')  # kind: user / say / log / state / zones
+Event = namedtuple('Event', 'kind speaker listener text')  # kind: user / say / log / state / zones / target
 Dog = namedtuple('Dog', 'key name robot toolbox llm')       # key 'dog1' | 'dog2', name '狗1' | '狗2'
 
 MAX_REQUESTS = 14   # text requests to the models per mission (the client's own retries do not count)
@@ -167,6 +167,7 @@ class Mission:
                 dog.llm.reset()
             self.zones = {}
             self.emit(Event('zones', None, None, json.dumps({})))
+            self.emit(Event('target', None, None, json.dumps(None)))
 
     def _run(self, text):
         self._check()
@@ -213,6 +214,8 @@ class Mission:
 
     def _split(self, target):
         d1, d2 = self.dogs['dog1'], self.dogs['dog2']
+        for dog in (d1, d2):
+            self._state(dog, '分工中')
         p1, p2 = d1.robot.pose(), d2.robot.pose()
         def point_lines(me, other, other_name):
             return '\n'.join('%s：%s，離你 %.1f m、離%s %.1f m' % (
@@ -327,15 +330,22 @@ class Mission:
                 line = '%s沒有。' if outcome == 'not_here' else '%s走不到，跳過。'
                 self._say(dog.key, partner.key, line % short_name(point_id))
             self._state(dog, '搜尋 %s' % target)
+
+            def on_look(point_id, n):
+                if not other_found(dog):
+                    self._state(dog, '搜尋 %s：%s（第 %d 張照片）' % (target, short_name(point_id), n))
             try:
                 results[dog.key] = dog.toolbox.search(target, split[dog.key], should_stop=lambda: other_found(dog),
                                                       on_point=on_point, looks_per_point=LOOKS_PER_POINT,
-                                                      max_looks=caps[dog.key])
+                                                      max_looks=caps[dog.key], on_look=on_look)
             except Exception as e:  # e.g. the dog lost its pose: its points were not searched
                 results[dog.key] = {'status': 'error', 'reason': str(e) or type(e).__name__, 'checked': [],
                                     'unreachable': []}
             with lock:
                 order.append(dog.key)
+                first_done = len(order) == 1
+            if first_done and not found and not self._stopped:
+                self._state(dog, '等待夥伴')
         threads = [threading.Thread(target=one, args=(d,), daemon=True) for d in self.dogs.values()]
         for t in threads:
             t.start()
@@ -356,6 +366,7 @@ class Mission:
         facts = found_facts(name, x, y)
         where = '你現在站在它旁邊' if beside else '但你走不到它旁邊，現在停在看得到它的地方'
         self._state(finder, '找到%s' % name)
+        self.emit(Event('target', None, None, json.dumps([round(x, 3), round(y, 3)])))
         told = {}
 
         def report(args):
@@ -456,10 +467,18 @@ class TeamSession:
         self.robots, self.agents, self.new_mission, self._run = robots, agents, new_mission, run
         self.on_event = lambda event: None
         self.state, self._mission, self._job = state, None, None
+        self._activity = {}  # each dog's last status line, which progress() adds the remaining distance to
         self.stop_event = threading.Event()  # set by Stop: ends the model clients' retry waits (interruptible_sleep)
 
     def _emit(self, event):
+        if event.kind == 'state' and event.speaker in ('dog1', 'dog2'):
+            self._activity[event.speaker] = event.text
         self.on_event(event)
+
+    def progress(self, key, distance):
+        """Toolbox on_progress of the dog `key`: its status line with the metres left (0: Nav2 has no path yet)."""
+        if distance > 0.0 and key in self._activity:
+            self.on_event(Event('state', key, None, '%s，剩 %.1f m' % (self._activity[key], distance)))
 
     def set_state(self, state):
         self.state = state
@@ -487,6 +506,7 @@ class TeamSession:
                         self._emit(Event('log', None, None, '出錯了：%s' % message))
                 else:
                     self._emit(Event('user', 'you', None, text))
+                    self._emit(Event('state', kind, None, '執行：%s' % (rest or text)))
                     try:
                         reply = self.agents[kind].ask(rest or text)
                         self._emit(Event('say', kind, 'you', reply))
@@ -497,6 +517,8 @@ class TeamSession:
                         self._emit(Event('log', kind, None, '出錯了：%s' % message))
             finally:
                 self._mission = None
+                if kind != 'search':
+                    self._emit(Event('state', kind, None, '待命'))
                 self.set_state('idle')
         self._job = self._run(job)
         return True

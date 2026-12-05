@@ -207,7 +207,7 @@ class Toolbox:
         x, y, yaw = self.robot.pose()
         return self.robot.go_to(x, y, places.wrap(yaw + math.pi / 2.0), on_progress=self.on_progress).status
 
-    def _look_four_ways(self, target, budget):
+    def _look_four_ways(self, target, budget, after_look=None):
         """(sightings of each look, status): looks and turns until something is seen (with a target), the budget is
         spent, or a turn is canceled; a look that fails counts as nothing seen and as a failure (None)."""
         looks = []
@@ -221,6 +221,8 @@ class Toolbox:
                 seen, self._failed_in_a_row = None, self._failed_in_a_row + 1
                 self._last_failure = str(e) or type(e).__name__
             looks.append(seen)
+            if after_look:
+                after_look(len(looks))
             if self._failed_in_a_row >= MAX_FAILED_IN_A_ROW:
                 return looks, 'failing'
             if target and seen:
@@ -288,7 +290,7 @@ class Toolbox:
         return out
 
     def search(self, target, point_ids, should_stop=lambda: False, on_point=None, looks_per_point=TURNS,
-               max_looks=None):
+               max_looks=None, on_look=None):
         """Look for target from the given observation points, nearest first, then walk next to it (spec 2026-12-05,
         3.4). should_stop() is asked before each next point (the partner found it); on_point(point_id, outcome)
         follows each point with 'not_here', 'unreachable' or 'found'. Returns a dict with 'status' (the walk's
@@ -314,7 +316,8 @@ class Toolbox:
                     on_point(place.id, 'unreachable')
                 continue
             budget = looks_per_point if max_looks is None else min(looks_per_point, max_looks - looks)
-            seen, status = self._look_four_ways(target, budget)
+            seen, status = self._look_four_ways(target, budget,
+                                                (lambda n, p=place.id: on_look(p, n)) if on_look else None)
             looks += len(seen)
             if status == 'failing':
                 return tally(**self._failing())

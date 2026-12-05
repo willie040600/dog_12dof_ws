@@ -129,6 +129,9 @@ class TeamWindow(QMainWindow):
             else:
                 label = self.status1 if event.speaker == 'dog1' else self.status2
                 label.setText('● %s %s' % (NAMES[event.speaker], event.text))
+        elif event.kind == 'target':
+            where = json.loads(event.text or 'null')
+            self.map_widget.set_target(tuple(where) if where else None)
         elif event.kind == 'zones':
             split = json.loads(event.text or '{}')
             self.map_widget.set_zones({p: key for key, points in split.items() for p in points})

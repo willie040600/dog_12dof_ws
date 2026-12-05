@@ -106,3 +106,11 @@ def test_map_follows_both_poses():
     w, _ = window()
     w.refresh_map()
     assert w.map_widget.pose == (0.0, 0.0, 0.0) and w.map_widget.pose2 == (-1.5, 2.0, -1.57)
+
+
+def test_target_event_draws_the_found_thing():
+    w, _ = window()
+    w.on_event(Event('target', None, None, json.dumps([2.5, -1.1])))
+    assert w.map_widget.target == (2.5, -1.1)
+    w.on_event(Event('target', None, None, json.dumps(None)))
+    assert w.map_widget.target is None

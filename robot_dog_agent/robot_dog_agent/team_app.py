@@ -131,7 +131,8 @@ def create(args, api_key, make_llm=None, memory_path=None):
         parts['robots'] = robots
         agents, dogs = {}, {}
         for key, robot in robots.items():
-            box = tools.Toolbox(robot, truth, eyes=eyes.get(key))
+            box = tools.Toolbox(robot, truth, eyes=eyes.get(key),
+                                on_progress=lambda distance, k=key: session.progress(k, distance))
             with_eyes = key in eyes
 
             def on_call(call, result, k=key):

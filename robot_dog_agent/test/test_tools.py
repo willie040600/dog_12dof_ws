@@ -361,3 +361,11 @@ def test_search_four_looks_per_point(tmp_path):
     t, _, eyes, _ = eye_box(tmp_path)
     r = t.search('鋼琴', ['start', 'kitchen'], looks_per_point=4)
     assert r['looks'] == 8 and len(eyes.targets) == 8
+
+
+def test_search_tells_each_picture(tmp_path):
+    t, _, _, _ = eye_box(tmp_path)
+    looks = []
+    t.search('鋼琴', ['start', 'kitchen'], on_look=lambda point, n: looks.append((point, n)))
+    assert looks == [('start', 1), ('start', 2), ('start', 3), ('start', 4),
+                     ('kitchen', 1), ('kitchen', 2), ('kitchen', 3), ('kitchen', 4)]
