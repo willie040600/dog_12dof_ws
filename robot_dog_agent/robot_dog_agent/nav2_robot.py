@@ -25,21 +25,31 @@ class Nav2Robot:
     """Blocks until Nav2 is active and the robot is localized (AMCL or slam_toolbox, whichever is running).
 
     timeout: sim seconds a navigation may take before it is canceled.
+    namespace: '' for the first dog, 'dog2' for the second (its Nav2 under /dog2, its TF on /dog2/tf).
+    nav_lock: shared by robots in one process. BasicNavigator spins its node on rclpy's global executor, which two
+        threads must not do at once, so every call that spins holds it; they are all short.
+    wait_nav2: wall seconds to wait for Nav2 before RuntimeError (None: for ever, as before).
     """
 
-    def __init__(self, timeout=120.0):
+    def __init__(self, timeout=120.0, namespace='', nav_lock=None, wait_nav2=None):
         # no rclpy SIGINT handler: Ctrl+C must reach go_to as KeyboardInterrupt instead of shutting rclpy down
         if not rclpy.ok():  # the window starts rclpy itself, for the camera
             rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-        self.timeout = timeout
+        self.timeout, self.namespace, self.wait_nav2 = timeout, namespace, wait_nav2
+        self._nav_lock = nav_lock or threading.Lock()
         self._cancel = threading.Event()
         self.node = self._tf_node = self._listener = None
+        suffix = '_' + namespace if namespace else ''
         try:
-            self.node = BasicNavigator()
+            self.node = BasicNavigator(node_name='basic_navigator' + suffix, namespace=namespace)
             self.node.set_parameters([Parameter('use_sim_time', value=True)])
             self.tf_buffer = Buffer()
-            # own node for TF: BasicNavigator spins itself, so a listener thread on it would put it in two executors
-            self._tf_node = rclpy.create_node('robot_dog_agent_tf',
+            # own node for TF: BasicNavigator spins itself, so a listener thread on it would put it in two executors.
+            # TransformListener always subscribes /tf and /tf_static: for a namespaced dog they are remapped
+            remap = [] if not namespace else ['--ros-args', '-r', '/tf:=/%s/tf' % namespace,
+                                              '-r', '/tf_static:=/%s/tf_static' % namespace]
+            self._tf_node = rclpy.create_node('robot_dog_agent_tf' + suffix, cli_args=remap or None,
+                                              use_global_arguments=not namespace,
                                               parameter_overrides=[Parameter('use_sim_time', value=True)])
             self._listener = TransformListener(self.tf_buffer, self._tf_node, spin_thread=True)
             # 'robot_localization' = do not wait for AMCL the BasicNavigator way: that publishes an initial pose at
@@ -57,13 +67,18 @@ class Nav2Robot:
         limit, and the first answer can be lost while DDS is still matching the new client (measured when the server
         restarted: "failed to send response ... timeout"), which left it waiting for ever."""
         client = self.node.create_client(GetState, 'bt_navigator/get_state')
+        deadline = None if self.wait_nav2 is None else time.monotonic() + self.wait_nav2
         try:
             while True:
+                if deadline is not None and time.monotonic() > deadline:
+                    raise RuntimeError('等不到%s的 Nav2（%.0f 秒）' % (' /' + self.namespace if self.namespace else '',
+                                                               self.wait_nav2))
                 if not client.wait_for_service(timeout_sec=1.0):
                     self.node.get_logger().info('bt_navigator/get_state service not available, waiting...')
                     continue
                 future = client.call_async(GetState.Request())
-                rclpy.spin_until_future_complete(self.node, future, timeout_sec=NAV2_ANSWER_WAIT)
+                with self._nav_lock:
+                    rclpy.spin_until_future_complete(self.node, future, timeout_sec=NAV2_ANSWER_WAIT)
                 if future.done() and future.result() is not None and future.result().current_state.label == 'active':
                     return
                 if not future.done():  # lost or late: ask again
@@ -121,23 +136,33 @@ class Nav2Robot:
                 return trim
         return NavResult('reached', '', self._now() - t0)
 
+    def _locked(self, call):
+        """call() holding the Nav2 lock (it spins the BasicNavigator node; see nav_lock)."""
+        with self._nav_lock:
+            return call()
+
+    def _done(self, nav):
+        done = self._locked(nav.isTaskComplete)  # spins for up to 0.1 s
+        time.sleep(0.005)  # let the other dog's thread take the lock in between
+        return done
+
     def _wait(self, send, t0, on_progress):
         """Send a task with send() -> accepted and wait for it to end; the NavResult counts sim time from t0."""
         nav = self.node
         nav.feedback = None  # BasicNavigator keeps the last task's feedback, which may be of another type
         if self._cancel.is_set():  # Stop came before this started: while waiting for the model, or a step ago
             return NavResult('canceled', CANCELED, self._now() - t0)
-        if not send():
+        if not self._locked(send):
             return NavResult('failed', 'Nav2 rejected the goal', self._now() - t0)
         last, ended = time.monotonic(), None
         try:
-            while not nav.isTaskComplete():
+            while not self._done(nav):
                 if ended is None and self._cancel.is_set():
                     ended = ('canceled', CANCELED)
-                    nav.cancelTask()
+                    self._locked(nav.cancelTask)
                 if ended is None and self._now() - t0 > self.timeout:
                     ended = ('timeout', 'no arrival within %.0f s' % self.timeout)
-                    nav.cancelTask()
+                    self._locked(nav.cancelTask)
                 if on_progress and ended is None and time.monotonic() - last >= PROGRESS_PERIOD:
                     last = time.monotonic()
                     feedback = nav.getFeedback()
@@ -145,26 +170,28 @@ class Nav2Robot:
                         on_progress(feedback.distance_remaining)
         except KeyboardInterrupt:
             ended = ('canceled', CANCELED)
-            nav.cancelTask()
-            while not nav.isTaskComplete():
+            self._locked(nav.cancelTask)
+            while not self._done(nav):
                 pass
         except BaseException:
-            nav.cancelTask()  # never leave the dog walking with nobody watching
+            self._locked(nav.cancelTask)  # never leave the dog walking with nobody watching
             raise
         elapsed = self._now() - t0
         if ended:
             return NavResult(ended[0], ended[1], elapsed)
-        status = nav.getResult().name  # SUCCEEDED / CANCELED / FAILED / UNKNOWN
+        status = self._locked(nav.getResult).name  # SUCCEEDED / CANCELED / FAILED / UNKNOWN
         if status == 'SUCCEEDED':
             return NavResult('reached', '', elapsed)
         return NavResult('failed', 'Nav2 status %s' % status, elapsed)
 
-    def close(self):
-        """Also after a start-up that failed half-way: whatever exists is torn down."""
+    def close(self, shutdown=True):
+        """Also after a start-up that failed half-way: whatever exists is torn down. shutdown=False leaves rclpy up
+        (another robot in the same process still uses it)."""
         if self._listener is not None:
             self._listener.unregister()  # stop its spin thread before rclpy shuts down (else a traceback at exit)
         for node in (self._tf_node, self.node):
             if node is not None:
                 node.destroy_node()
         self._listener = self._tf_node = self.node = None
-        rclpy.try_shutdown()
+        if shutdown:
+            rclpy.try_shutdown()

@@ -22,10 +22,10 @@ class CameraFeed:
     """Subscribes on its own node and thread; keeps only the last frame it could convert."""
 
     def __init__(self, topic='/camera/image_raw', depth_topic='/camera/depth/image_raw',
-                 info_topic='/camera/camera_info'):
+                 info_topic='/camera/camera_info', node_name='robot_dog_agent_camera'):
         self._lock, self._frame = threading.Lock(), None
         self._stamp, self._depths, self._K = None, [], None  # stamp of _frame (sim seconds); [(stamp, depth)]
-        self._node = rclpy.create_node('robot_dog_agent_camera',
+        self._node = rclpy.create_node(node_name,
                                        parameter_overrides=[Parameter('use_sim_time', value=True)])
         self._node.create_subscription(Image, topic, self._on_image, qos_profile_sensor_data)
         self._node.create_subscription(Image, depth_topic, self._on_depth, qos_profile_sensor_data)

@@ -13,10 +13,10 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 class MapFeed:
     """Subscribes to /map and /plan on its own node and thread; keeps only the latest of each."""
 
-    def __init__(self, map_topic='/map', path_topic='/plan'):
+    def __init__(self, map_topic='/map', path_topic='/plan', node_name='robot_dog_agent_map'):
         self._lock = threading.Lock()
         self._map, self._path, self._version = None, None, 0
-        self._node = rclpy.create_node('robot_dog_agent_map',
+        self._node = rclpy.create_node(node_name,
                                        parameter_overrides=[Parameter('use_sim_time', value=True)])
         # transient local: the map was published once, before this window started
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
