@@ -475,3 +475,11 @@ def test_go_to_partner_walks_once(tmp_path, monkeypatch):
     m, d1, d2, _, events = team(tmp_path, llm1=llm1, sight2={'kitchen': [WASHER]})
     m.run('幫我找洗衣機')
     assert len([e for e in events if '沒有地方可以站' in e.text]) == 1
+
+
+def test_photos_stay_within_32_after_a_memory_check(tmp_path):
+    m, d1, d2, memory, events = team(tmp_path)
+    memory.add(WASHER)                      # remembered, but nobody sees it any more
+    m.run('幫我找洗衣機')
+    assert d1.toolbox.eyes.looks + d2.toolbox.eyes.looks <= 32
+    assert d1.toolbox.eyes.looks + d2.toolbox.eyes.looks >= 28  # the search still used what was left

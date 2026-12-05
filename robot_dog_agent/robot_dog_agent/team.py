@@ -22,6 +22,7 @@ Dog = namedtuple('Dog', 'key name robot toolbox llm')       # key 'dog1' | 'dog2
 MAX_REQUESTS = 14   # text requests to the models per mission (the client's own retries do not count)
 TURN_SENDS = 4      # sends in one turn of one dog's model
 LOOKS_PER_POINT = 4
+MAX_PHOTOS = 32     # pictures per mission, the memory check included
 NAMES = {'dog1': '狗1', 'dog2': '狗2', 'you': '你'}
 DOG2_PREFIX = re.compile(r'^\s*(狗2|dog2)[\s，,、:：]*', re.IGNORECASE)
 
@@ -61,6 +62,7 @@ class Mission:
         self.budget = budget or Budget()
         self.clock = clock
         self.zones = {}
+        self.photos_left = MAX_PHOTOS
         self._stopped = False
         self._stop_logged = False
 
@@ -186,7 +188,8 @@ class Mission:
                 self._log('沒辦法確認記憶中的%s：走不過去（%s），先不刪除，改成分頭找' % (target, went.get('reason', went['status'])),
                           dog.key)
                 continue
-            seen, status = dog.toolbox._look_four_ways(target, LOOKS_PER_POINT)
+            seen, status = dog.toolbox._look_four_ways(target, min(LOOKS_PER_POINT, self.photos_left))
+            self.photos_left -= len(seen)
             self._check()
             if status == 'found':
                 return dog, item.name, item.x, item.y, True
@@ -280,9 +283,20 @@ class Mission:
         self.emit(Event('zones', None, None, json.dumps(final)))
         return final
 
+    def photo_caps(self, split):
+        """Pictures each dog may take: 4 per point, shared out by points when fewer are left (memory check)."""
+        n1, n2 = len(split['dog1']), len(split['dog2'])
+        want = {'dog1': LOOKS_PER_POINT * n1, 'dog2': LOOKS_PER_POINT * n2}
+        left = max(self.photos_left, 0)
+        if want['dog1'] + want['dog2'] <= left:
+            return want
+        cap1 = left * n1 // max(n1 + n2, 1)
+        return {'dog1': cap1, 'dog2': left - cap1}
+
     def _search(self, target, split):
         """(found or None, results by dog key, key of the dog that finished last)."""
         found, results, order, lock = [], {}, [], threading.Lock()
+        caps = self.photo_caps(split)
 
         def other_found(dog):
             return self._stopped or (found and found[0].key != dog.key)
@@ -304,7 +318,8 @@ class Mission:
             self._state(dog, '搜尋 %s' % target)
             try:
                 results[dog.key] = dog.toolbox.search(target, split[dog.key], should_stop=lambda: other_found(dog),
-                                                      on_point=on_point, looks_per_point=LOOKS_PER_POINT)
+                                                      on_point=on_point, looks_per_point=LOOKS_PER_POINT,
+                                                      max_looks=caps[dog.key])
             except Exception as e:  # e.g. the dog lost its pose: its points were not searched
                 results[dog.key] = {'status': 'error', 'reason': str(e) or type(e).__name__, 'checked': [],
                                     'unreachable': []}
