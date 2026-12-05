@@ -1,0 +1,248 @@
+import math
+import threading
+import time
+
+from robot_dog_agent import places
+from robot_dog_agent.agent import Call, Reply
+from robot_dog_agent.objects import ObjectMemory
+from robot_dog_agent.robot import FakeRobot
+from robot_dog_agent.team import Budget, Dog, Event, Mission, route
+from robot_dog_agent.team_tools import MEET_MAX, MEET_MIN, POINT_IDS
+from robot_dog_agent.tools import Toolbox
+from robot_dog_agent.vision import Seen
+
+TRUTH = places.load_body_truth()
+TOOL_NAMES = ('propose_split', 'counter_split', 'accept_split', 'report_found', 'go_to_partner', 'tell_user')
+SPLIT1 = (['master_bedroom', 'second_bedroom', 'entrance', 'living_room'],
+          ['start', 'dining_table', 'kitchen', 'bathroom_door'])
+
+
+class AutoLLM:
+    """Calls the tool the prompt names (the first of TOOL_NAMES it mentions), then answers the result with text."""
+
+    def __init__(self, split=SPLIT1, delay=0.0):
+        self.split, self.delay, self.sends, self.resets = split, delay, [], 0
+
+    def send(self, text=None, results=None):
+        self.sends.append((text, results))
+        time.sleep(self.delay)
+        if results is not None:
+            return Reply('好。', [])
+        name = next((n for n in TOOL_NAMES if n in (text or '')), None)
+        if name is None:
+            return Reply('（沒有工具可用）', [])
+        args = {'message': '%s 的話' % name}
+        if name in ('propose_split', 'counter_split'):
+            mine, yours = self.split
+            args.update(mine=list(mine), yours=list(yours))
+        return Reply('', [Call('c%d' % len(self.sends), name, args)])
+
+    def reset(self):
+        self.resets += 1
+
+
+class ScriptedLLM:
+    """Answers each send with the next scripted Reply; then empty text."""
+
+    def __init__(self, replies):
+        self.replies, self.sends, self.resets = list(replies), [], 0
+
+    def send(self, text=None, results=None):
+        self.sends.append((text, results))
+        return self.replies.pop(0) if self.replies else Reply('', [])
+
+    def reset(self):
+        self.resets += 1
+
+
+class SpotEyes:
+    """Sees the things listed for the observation point the robot stands on; remembers them like the real Eyes."""
+
+    def __init__(self, memory, robot, sightings, on_look=None):
+        self.memory, self.robot, self.sightings, self.on_look, self.looks = memory, robot, sightings, on_look, 0
+
+    def look(self, target=None):
+        self.looks += 1
+        if self.on_look:
+            self.on_look(self.looks)
+        x, y, _ = self.robot.pose()
+        here = next((p.id for p in places.PLACES if math.hypot(p.x - x, p.y - y) < 0.05), None)
+        seen = [s for s in self.sightings.get(here, []) if target is None or s.name == target]
+        for s in seen:
+            self.memory.add(s)
+        return seen
+
+
+WASHER = Seen('洗衣機', 2.5, -1.1, 1.0, 0.6)
+
+
+def team(tmp_path, llm1=None, llm2=None, sight1=None, sight2=None, budget=None, on_look2=None):
+    memory = ObjectMemory(str(tmp_path / 'objects.json'))
+    r1, r2 = FakeRobot((0.0, 0.0, 0.0)), FakeRobot((-1.5, 2.0, -math.pi / 2))
+    t1 = Toolbox(r1, TRUTH, eyes=SpotEyes(memory, r1, sight1 or {}))
+    t2 = Toolbox(r2, TRUTH, eyes=SpotEyes(memory, r2, sight2 or {}, on_look2))
+    d1 = Dog('dog1', '狗1', r1, t1, llm1 or AutoLLM())
+    d2 = Dog('dog2', '狗2', r2, t2, llm2 or AutoLLM())
+    events = []
+    extracted = []
+
+    def extract(text):
+        extracted.append(text)
+        return '洗衣機' if '洗衣機' in text else ('腳踏車' if '腳踏車' in text else None)
+    m = Mission(d1, d2, memory, TRUTH, events.append, extract, budget=budget)
+    return m, d1, d2, memory, events
+
+
+def says(events):
+    return [(e.speaker, e.listener, e.text) for e in events if e.kind == 'say']
+
+
+def test_route():
+    assert route('幫我找遙控器') == ('search', '幫我找遙控器')
+    assert route('洗衣機在哪') == ('search', '洗衣機在哪')
+    assert route('狗2，去廚房') == ('dog2', '去廚房')
+    assert route('dog2 go to the kitchen') == ('dog2', 'go to the kitchen')
+    assert route('去廚房') == ('dog1', '去廚房')
+
+
+def test_budget():
+    b = Budget(2)
+    assert b.spend() and b.spend() and not b.spend() and b.used == 2
+
+
+def test_full_mission_timeline(tmp_path):
+    m, d1, d2, memory, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    assert events[0] == Event('user', 'you', None, '幫我找洗衣機')
+    s = says(events)
+    assert s[0][:2] == ('dog1', 'dog2') and '（狗1：主臥室、次臥室、玄關、客廳西側；狗2：' in s[0][2]
+    assert s[1][:2] == ('dog2', 'dog1') and 'accept_split' in s[1][2]
+    found = [x for x in s if 'report_found' in x[2]]
+    assert len(found) == 1 and found[0][:2] == ('dog2', 'dog1') and '（洗衣機，(2.50, -1.10)）' in found[0][2]
+    coming = [x for x in s if 'go_to_partner' in x[2]]
+    assert len(coming) == 1 and coming[0][:2] == ('dog1', 'dog2')
+    assert s[-1][:2] == ('dog2', 'you') and 'tell_user' in s[-1][2]
+    assert s.index(found[0]) < s.index(coming[0]) < len(s) - 1
+    x2, y2, _ = d2.robot.pose()
+    x1, y1, _ = d1.robot.goals[-1]
+    assert MEET_MIN - 1e-6 <= math.hypot(x1 - x2, y1 - y2) <= MEET_MAX + 1e-6
+    assert d1.llm.resets == 1 and d2.llm.resets == 1
+
+
+def test_template_reports_between_points(tmp_path):
+    m, _, _, _, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    s = says(events)
+    assert any(x[0] == 'dog1' and x[1] == 'dog2' and x[2].endswith('沒有。') for x in s)
+
+
+def test_requests_within_budget(tmp_path):
+    m, d1, d2, _, _ = team(tmp_path, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    assert len(d1.llm.sends) + len(d2.llm.sends) + 1 <= 14 and m.budget.used <= 14
+
+
+def test_bad_split_falls_back(tmp_path):
+    bad = AutoLLM(split=(list(POINT_IDS[:6]), list(POINT_IDS[6:])))
+    m, d1, d2, _, events = team(tmp_path, llm1=bad, sight1={'kitchen': [WASHER]}, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    assert any(e.kind == 'log' and '預設分法' in e.text for e in events)
+    assert any(e.kind == 'say' and '洗衣機' in e.text for e in events)
+
+
+def test_second_counter_is_ignored(tmp_path):
+    counter = (['start', 'dining_table', 'kitchen', 'bathroom_door'],
+               ['master_bedroom', 'second_bedroom', 'entrance', 'living_room'])
+    llm1 = ScriptedLLM([Reply('', [Call('a', 'propose_split', {'mine': SPLIT1[0], 'yours': SPLIT1[1], 'message': '提案'})]),
+                        Reply('好', []),
+                        Reply('', [Call('b', 'counter_split', {'mine': counter[0][:3], 'yours': counter[1] + counter[0][3:],
+                                                               'message': '再改'})]),
+                        Reply('好', [])])
+    llm2 = ScriptedLLM([Reply('', [Call('c', 'counter_split', {'mine': counter[0], 'yours': counter[1], 'message': '我想改'})]),
+                        Reply('好', [])])
+    m, d1, d2, _, events = team(tmp_path, llm1=llm1, llm2=llm2)
+    m.run('幫我找洗衣機')
+    assert any(e.kind == 'log' and '維持' in e.text for e in events)
+    # dog1's first proposal stands: dog1 searched its own four points
+    visited1 = {p.id for p in places.PLACES for g in d1.robot.goals if math.hypot(g[0] - p.x, g[1] - p.y) < 1e-6}
+    assert visited1 == set(SPLIT1[0])
+
+
+def test_text_only_reply_is_not_speech(tmp_path):
+    llm1 = ScriptedLLM([Reply('我覺得我們應該分工', [])])
+    m, _, _, _, events = team(tmp_path, llm1=llm1, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    assert not any(e.kind == 'say' and '我覺得我們應該分工' in e.text for e in events)
+    assert any(e.kind == 'log' and '我覺得我們應該分工' in e.text for e in events)
+
+
+def test_both_find_at_once_one_wins(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, sight1={'master_bedroom': [WASHER]}, sight2={'kitchen': [WASHER]},
+                                llm1=AutoLLM(delay=0.01), llm2=AutoLLM(delay=0.01))
+    m.run('幫我找洗衣機')
+    assert len([e for e in events if e.kind == 'say' and 'report_found' in e.text]) == 1
+    assert len([e for e in events if e.kind == 'say' and 'go_to_partner' in e.text]) == 1
+
+
+def test_partner_stops_searching(tmp_path):
+    # dog 2 takes a while per picture, so dog 1 surely finds it first, as on the real robots
+    m, d1, d2, _, events = team(tmp_path, sight1={'master_bedroom': [WASHER]}, on_look2=lambda n: time.sleep(0.02))
+    m.run('幫我找洗衣機')
+    points2 = {p.id for g in d2.robot.goals for p in places.PLACES if math.hypot(g[0] - p.x, g[1] - p.y) < 1e-6}
+    assert len(points2) <= 2
+
+
+def test_nothing_found_summary(tmp_path):
+    m, d1, d2, _, events = team(tmp_path)
+    m.run('幫我找腳踏車')
+    told = [e for e in events if e.kind == 'say' and e.listener == 'you']
+    assert len(told) == 1 and '查過' in told[0].text and '主臥室' in told[0].text and '廚房' in told[0].text
+
+
+def test_memory_hit_confirms_without_split(tmp_path):
+    m, d1, d2, memory, events = team(tmp_path, sight2={})
+    memory.add(WASHER)
+    # whoever goes there sees it: both eyes see the washer wherever they stand
+    for d in (d1, d2):
+        d.toolbox.eyes.sightings = {None: [WASHER], **{p: [WASHER] for p in POINT_IDS}}
+    m.run('幫我找洗衣機')
+    assert not any('propose_split' in (t or '') for t, _ in d1.llm.sends)
+    assert any(e.kind == 'say' and e.listener == 'you' for e in events)
+
+
+def test_memory_hit_wrong_is_removed(tmp_path):
+    m, d1, d2, memory, events = team(tmp_path)
+    memory.add(WASHER)
+    m.run('幫我找洗衣機')
+    assert memory.items == [] or all(i.name != '洗衣機' for i in memory.items)
+    assert any('propose_split' in (t or '') for t, _ in d1.llm.sends)
+
+
+def test_no_meeting_spot_says_so(tmp_path, monkeypatch):
+    from robot_dog_agent import team as team_mod
+    monkeypatch.setattr(team_mod, 'meeting_spot', lambda *a: None)
+    m, d1, d2, _, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    goals_before = []
+    m.run('幫我找洗衣機')
+    assert any(e.kind in ('say', 'log') and '沒有地方' in e.text for e in events)
+
+
+def test_stop_while_waiting_for_the_model(tmp_path):
+    slow = AutoLLM(delay=0.3)
+    m, d1, d2, _, events = team(tmp_path, llm1=slow, sight2={'kitchen': [WASHER]})
+    t = threading.Thread(target=m.run, args=('幫我找洗衣機',))
+    t.start()
+    time.sleep(0.1)
+    m.stop()
+    t.join(5)
+    assert not t.is_alive()
+    assert d1.robot.goals == [] and d2.robot.goals == []
+    assert any(e.kind == 'log' and '已停止' in e.text for e in events)
+
+
+def test_budget_exhausted_uses_defaults(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, sight2={'kitchen': [WASHER]}, budget=Budget(3))
+    m.run('幫我找洗衣機')
+    assert m.budget.used <= 3
+    assert any(e.kind == 'log' and '預設' in e.text for e in events)
+    assert d1.robot.goals  # the partner still walked over by default
