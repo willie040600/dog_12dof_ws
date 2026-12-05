@@ -231,7 +231,9 @@ class Mission:
         answer = {}
 
         def accept(args):
-            answer.setdefault('kind', 'accept')
+            if answer:
+                return {'status': 'error', 'reason': '已經說過了'}
+            answer['kind'] = 'accept'
             self._say('dog2', 'dog1', self._message(args) or '好。')
             return {'status': 'ok'}
 
@@ -256,6 +258,8 @@ class Mission:
             agreed = {}
 
             def accept1(args):
+                if agreed:
+                    return {'status': 'error', 'reason': '已經說過了'}
                 agreed['yes'] = True
                 self._say('dog1', 'dog2', self._message(args) or '好，就照你說的。')
                 return {'status': 'ok'}
@@ -329,6 +333,8 @@ class Mission:
         told = {}
 
         def report(args):
+            if told:
+                return {'status': 'error', 'reason': '已經說過了'}
             told['message'] = self._message(args) or '找到了！'
             self._say(finder.key, partner.key, told['message'] + facts)
             return {'status': 'ok'}
@@ -340,6 +346,8 @@ class Mission:
         walked = {}
 
         def walk(args):
+            if walked:
+                return {'status': 'error', 'reason': '已經說過了'}
             walked['yes'] = True
             self._say(partner.key, finder.key, self._message(args) or '收到，我過去。')
             return self._walk_to(partner, finder)
@@ -352,6 +360,8 @@ class Mission:
         said = {}
 
         def tell(args):
+            if said:
+                return {'status': 'error', 'reason': '已經說過了'}
             said['yes'] = True
             self._say(finder.key, 'you', (self._message(args) or '找到了。') + facts)
             return {'status': 'ok'}
@@ -392,6 +402,8 @@ class Mission:
         said = {}
 
         def tell(args):
+            if said:
+                return {'status': 'error', 'reason': '已經說過了'}
             said['yes'] = True
             self._say(dog.key, 'you', (self._message(args) or default) + facts)
             return {'status': 'ok'}

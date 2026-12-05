@@ -448,3 +448,30 @@ def test_budget_ending_after_calls_starts_the_dog_afresh(tmp_path):
     m, d1, d2, _, events = team(tmp_path, budget=Budget(2))  # the extract, then propose_split's call: no room for results
     m.run('幫我找腳踏車')
     assert d1.llm.resets >= 2
+
+
+def test_each_line_is_said_once(tmp_path):
+    two = lambda name, msg: Reply('', [Call('a', name, {'message': msg}), Call('b', name, {'message': msg})])  # noqa: E731
+    llm2 = ScriptedLLM([two('accept_split', '好'), Reply('', []),
+                        two('report_found', '找到了'), Reply('', []),
+                        two('tell_user', '在這裡'), Reply('', [])])
+    llm1 = AutoLLM()
+    m, d1, d2, _, events = team(tmp_path, llm1=llm1, llm2=llm2, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    texts = [e.text for e in events if e.kind == 'say']
+    for line in ('好', '找到了（洗衣機', '在這裡（洗衣機'):
+        assert len([t for t in texts if t.startswith(line)]) == 1, (line, texts)
+
+
+def test_go_to_partner_walks_once(tmp_path, monkeypatch):
+    from robot_dog_agent import team as team_mod
+    monkeypatch.setattr(team_mod, 'meeting_spot', lambda *a: None)
+    llm1 = ScriptedLLM([Reply('', [Call('p', 'propose_split', {'mine': SPLIT1[0], 'yours': SPLIT1[1], 'message': '分'})]),
+                        Reply('', []),
+                        Reply('', [Call('g', 'go_to_partner', {'message': '來了'})]),
+                        Reply('', [Call('h', 'go_to_partner', {'message': '來了'})]),
+                        Reply('', [Call('i', 'go_to_partner', {'message': '來了'})]),
+                        Reply('', [])])
+    m, d1, d2, _, events = team(tmp_path, llm1=llm1, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    assert len([e for e in events if '沒有地方可以站' in e.text]) == 1
