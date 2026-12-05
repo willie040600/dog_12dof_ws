@@ -369,3 +369,12 @@ def test_search_tells_each_picture(tmp_path):
     t.search('鋼琴', ['start', 'kitchen'], on_look=lambda point, n: looks.append((point, n)))
     assert looks == [('start', 1), ('start', 2), ('start', 3), ('start', 4),
                      ('kitchen', 1), ('kitchen', 2), ('kitchen', 3), ('kitchen', 4)]
+
+
+def test_find_canceled_on_the_way_to_it_keeps_the_whole_result(tmp_path):
+    washer = Seen('洗衣機', 2.5, -0.6, 1.5, 0.6)
+    robot = FakeRobot()
+    t, _, _, _ = eye_box(tmp_path, robot=robot, script=[[washer]], on_look=lambda n: robot.cancel())
+    r = t.call('find_object', {'name': '洗衣機'})
+    assert r['status'] == 'canceled' and r['object'] == 'obj_1' and r['found_at'] == 'start'
+    assert {'x', 'y', 'yaw_deg'} <= set(r) or {'x', 'y'} <= set(r)

@@ -284,7 +284,7 @@ class Toolbox:
         r = self.search(name.strip(), [p.id for p in places.PLACES], max_looks=MAX_LOOKS)
         if r['status'] == 'not_found':
             return {'status': 'not_found', 'reason': 'looked from every observation point', 'looks': r['looks']}
-        if r['status'] in ('canceled', 'error'):
+        if r['status'] in ('canceled', 'error') and 'object' not in r:  # stopped while searching, not on the way
             return {k: v for k, v in r.items() if k in ('status', 'reason')}
         out = {k: v for k, v in r.items() if k not in ('checked', 'unreachable', 'looks', 'name', 'object_x', 'object_y')}
         return out
