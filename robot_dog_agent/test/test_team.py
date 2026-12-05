@@ -18,7 +18,8 @@ SPLIT1 = (['master_bedroom', 'second_bedroom', 'entrance', 'living_room'],
 
 
 class AutoLLM:
-    """Calls the tool the prompt names (the first of TOOL_NAMES it mentions), then answers the result with text."""
+    """Calls the tool the prompt asks for (the one named last: what the partner said comes before the instruction,
+    and these fakes' own messages contain tool names), then answers the result with text."""
 
     def __init__(self, split=SPLIT1, delay=0.0):
         self.split, self.delay, self.sends, self.resets = split, delay, [], 0
@@ -28,7 +29,8 @@ class AutoLLM:
         time.sleep(self.delay)
         if results is not None:
             return Reply('好。', [])
-        name = next((n for n in TOOL_NAMES if n in (text or '')), None)
+        found = [(text.rfind(n), n) for n in TOOL_NAMES if text and n in text]
+        name = max(found)[1] if found else None
         if name is None:
             return Reply('（沒有工具可用）', [])
         args = {'message': '%s 的話' % name}
@@ -327,3 +329,107 @@ def test_session_pose_before_robots_is_none():
     from robot_dog_agent.team import TeamSession
     s = TeamSession({}, {}, None, state='starting')
     assert s.pose('dog1') is None and s.pose('dog2') is None
+
+
+# --- review fixes -------------------------------------------------------------------------------------------------
+
+def test_stop_just_before_the_meeting_walk_holds(tmp_path, monkeypatch):
+    from robot_dog_agent import team as team_mod
+    m, d1, d2, _, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    real = team_mod.meeting_spot
+
+    def stop_then_spot(*a):
+        m.stop()  # Stop pressed while the spot is being worked out
+        return real(*a)
+    monkeypatch.setattr(team_mod, 'meeting_spot', stop_then_spot)
+    goals_before = []
+    m.run('幫我找洗衣機')
+    x2, y2, _ = d2.robot.pose()
+    assert not any(MEET_MIN - 1e-6 <= math.hypot(g[0] - x2, g[1] - y2) <= MEET_MAX + 1e-6 for g in d1.robot.goals[-1:])
+    assert any(e.kind == 'log' and '已停止' in e.text for e in events)
+
+
+def test_extract_failure_is_explained(tmp_path):
+    m, d1, d2, _, events = team(tmp_path)
+
+    def broken(text):
+        raise RuntimeError('quota')
+    m.extract_target = broken
+    m.run('幫我找洗衣機')
+    assert any(e.kind == 'log' and '出錯' in e.text for e in events)
+
+
+def test_a_dead_search_thread_is_not_called_searched(tmp_path, monkeypatch):
+    m, d1, d2, _, events = team(tmp_path)
+
+    def dies(*a, **k):
+        raise RuntimeError('no transform from map to base_footprint yet')
+    monkeypatch.setattr(d2.toolbox, 'search', dies)
+    m.run('幫我找腳踏車')
+    told = [e for e in events if e.kind == 'say' and e.listener == 'you'][-1].text
+    assert '沒辦法' in told and '狗2' in told
+
+
+def test_failing_eyes_are_not_called_not_found(tmp_path):
+    m, d1, d2, _, events = team(tmp_path)
+    for d in (d1, d2):
+        d.toolbox.eyes.look = lambda target=None: (_ for _ in ()).throw(RuntimeError('vision quota used up'))
+    m.run('幫我找腳踏車')
+    told = [e for e in events if e.kind == 'say' and e.listener == 'you'][-1].text
+    assert '沒辦法' in told and 'vision quota used up' in told
+    assert not any('你們都沒找到' in (t or '') for d in (d1, d2) for t, _ in d.llm.sends)
+
+
+def test_memory_kept_when_the_dog_could_not_get_there(tmp_path, monkeypatch):
+    m, d1, d2, memory, events = team(tmp_path)
+    memory.add(WASHER)
+    for d in (d1, d2):
+        monkeypatch.setattr(d.toolbox, '_go_near', lambda pose, item: {'status': 'failed', 'reason': 'no path'})
+    m.run('幫我找洗衣機')
+    assert [i.name for i in memory.items] == ['洗衣機']
+    assert any(e.kind == 'log' and '沒辦法確認' in e.text for e in events)
+
+
+def test_dogs_hear_each_other(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    m.run('幫我找洗衣機')
+    prompts2 = [t for t, _ in d2.llm.sends if t]
+    prompts1 = [t for t, _ in d1.llm.sends if t]
+    assert any('propose_split 的話' in p and 'kitchen' in p and '離你' in p for p in prompts2)
+    assert any('report_found 的話' in p for p in prompts1)
+
+
+def test_dog1_hears_the_counter(tmp_path):
+    counter = (['start', 'dining_table', 'kitchen'], ['master_bedroom', 'second_bedroom', 'entrance', 'living_room',
+                                                       'bathroom_door'])
+    llm2 = ScriptedLLM([Reply('', [Call('c', 'counter_split', {'mine': counter[0], 'yours': counter[1],
+                                                               'message': '我少跑一點好嗎'})]), Reply('好', [])])
+    m, d1, d2, _, events = team(tmp_path, llm2=llm2)
+    m.run('幫我找洗衣機')
+    assert any('我少跑一點好嗎' in (t or '') for t, _ in d1.llm.sends)
+
+
+def test_finder_does_not_claim_to_stand_by_it_when_it_could_not(tmp_path, monkeypatch):
+    m, d1, d2, _, events = team(tmp_path, sight2={'kitchen': [WASHER]})
+    real = d2.toolbox._go_near
+    monkeypatch.setattr(d2.toolbox, '_go_near', lambda pose, item: {'status': 'blocked', 'reason': 'no room'})
+    m.run('幫我找洗衣機')
+    assert not any('站在它旁邊' in (t or '') for t, _ in d2.llm.sends)
+    assert not any(e.kind == 'say' and '站在它旁邊' in e.text for e in events)
+
+
+def test_session_reports_a_mission_that_crashes(tmp_path):
+    from robot_dog_agent.team import TeamSession
+
+    class Crashing:
+        def __init__(self, emit):
+            pass
+
+        def run(self, text):
+            raise ValueError('boom')
+    s = TeamSession({'dog1': FakeRobot(), 'dog2': FakeRobot()}, {}, Crashing, run=sync)
+    events = []
+    s.on_event = events.append
+    s.submit('幫我找洗衣機')
+    assert any(e.kind == 'log' and '出錯' in e.text and 'ValueError' in e.text for e in events)
+    assert s.state == 'idle'

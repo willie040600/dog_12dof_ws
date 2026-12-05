@@ -133,6 +133,8 @@ class Mission:
             self._run(text)
         except Stopped:
             pass
+        except Exception as e:  # the message of a client error is written for the user; others: the class only
+            self._log('出錯了，任務中止：%s' % (e if type(e).__name__ == 'GeminiError' else type(e).__name__))
         finally:
             if self._stopped and not self._stop_logged:
                 self._stop_logged = True
@@ -169,11 +171,17 @@ class Mission:
             self._state(dog, '確認記憶中的%s' % target)
             went = dog.toolbox._go_near(dog.robot.pose(), item)
             self._check()
-            seen, status = dog.toolbox._look_four_ways(target, LOOKS_PER_POINT) if went['status'] == 'reached' \
-                else ([], 'done')
+            if went['status'] != 'reached':
+                self._log('沒辦法確認記憶中的%s：走不過去（%s），先不刪除，改成分頭找' % (target, went.get('reason', went['status'])),
+                          dog.key)
+                continue
+            seen, status = dog.toolbox._look_four_ways(target, LOOKS_PER_POINT)
             self._check()
             if status == 'found':
-                return dog, item.name, item.x, item.y
+                return dog, item.name, item.x, item.y, True
+            if status != 'done':
+                self._log('沒辦法確認記憶中的%s：照片一直失敗，先不刪除，改成分頭找' % target, dog.key)
+                continue
             self.memory.remove(item.id)
             self._say(dog.key, self._partner(dog).key, '%s不在記得的地方，我們分頭找吧。' % target)
         return None
@@ -181,9 +189,12 @@ class Mission:
     def _split(self, target):
         d1, d2 = self.dogs['dog1'], self.dogs['dog2']
         p1, p2 = d1.robot.pose(), d2.robot.pose()
-        lines = ['%s：%s，離你 %.1f m、離狗2 %.1f m' % (p.id, short_name(p.id), math.hypot(p.x - p1[0], p.y - p1[1]),
-                                                     math.hypot(p.x - p2[0], p.y - p2[1])) for p in places.PLACES]
-        proposal = {}
+        def point_lines(me, other, other_name):
+            return '\n'.join('%s：%s，離你 %.1f m、離%s %.1f m' % (
+                p.id, short_name(p.id), math.hypot(p.x - me[0], p.y - me[1]), other_name,
+                math.hypot(p.x - other[0], p.y - other[1])) for p in places.PLACES)
+        lines = point_lines(p1, p2, '狗2')
+        proposal, heard = {}, {}
 
         def propose(args):
             mine, yours = args.get('mine'), args.get('yours')
@@ -193,16 +204,18 @@ class Mission:
             if proposal:
                 return {'status': 'error', 'reason': '已經提過分法了'}
             proposal.update(dog1=list(mine), dog2=list(yours))
-            self._say('dog1', 'dog2', (self._message(args) or '這樣分工好嗎？') + split_facts(mine, yours))
+            heard['dog1'] = self._message(args) or '這樣分工好嗎？'
+            self._say('dog1', 'dog2', heard['dog1'] + split_facts(mine, yours))
             return {'status': 'ok'}
         self._turn(d1, '我們要一起找「%s」。你是狗1，夥伴是狗2。你在 (%.2f, %.2f)，狗2 在 (%.2f, %.2f)。觀察點：\n%s\n'
                        '請用 propose_split 提出分工：每個點剛好分給一隻，每隻 3～5 個，並用 message 跟狗2 說一句話。'
-                   % (target, p1[0], p1[1], p2[0], p2[1], '\n'.join(lines)), {'propose_split': propose})
+                   % (target, p1[0], p1[1], p2[0], p2[1], lines), {'propose_split': propose})
         if not proposal:
             mine, yours = default_split(p1, p2)
             proposal.update(dog1=mine, dog2=yours)
             self._log('狗1 沒有提出合規的分工，用預設分法' + split_facts(mine, yours))
-            self._say('dog1', 'dog2', '我們照距離分工吧。' + split_facts(mine, yours))
+            heard['dog1'] = '我們照距離分工吧。'
+            self._say('dog1', 'dog2', heard['dog1'] + split_facts(mine, yours))
 
         answer = {}
 
@@ -219,10 +232,13 @@ class Mission:
             if reason:
                 return {'status': 'error', 'reason': reason}
             answer.update(kind='counter', dog1=list(yours), dog2=list(mine))
-            self._say('dog2', 'dog1', (self._message(args) or '我想這樣分。') + split_facts(yours, mine))
+            heard['dog2'] = self._message(args) or '我想這樣分。'
+            self._say('dog2', 'dog1', heard['dog2'] + split_facts(yours, mine))
             return {'status': 'ok'}
-        self._turn(d2, '狗1 對你說：「%s」。你是狗2，負責：%s。同意就呼叫 accept_split，並用 message 回一句話；'
-                       '想改分法可以修改一次。' % (proposal and '這樣分工', '、'.join(short_name(p) for p in proposal['dog2'])),
+        self._turn(d2, '我們要一起找「%s」。你是狗2，夥伴是狗1。狗1 對你說：「%s」\n分工：你負責 %s；狗1 負責 %s。觀察點：\n%s\n'
+                       '同意就呼叫 accept_split，並用 message 回一句話；想改分法可以修改一次（mine 是你的點，yours 是狗1 的點）。'
+                   % (target, heard['dog1'], '、'.join(short_name(p) for p in proposal['dog2']),
+                      '、'.join(short_name(p) for p in proposal['dog1']), point_lines(p2, p1, '狗1')),
                    {'accept_split': accept, 'counter_split': counter})
         final = {'dog1': proposal['dog1'], 'dog2': proposal['dog2']}
         if answer.get('kind') == 'counter':
@@ -235,8 +251,9 @@ class Mission:
 
             def counter1(args):
                 return {'status': 'error', 'reason': '只能修改一次，不能再改'}
-            self._turn(d1, '狗2 想改分法：你負責 %s。同意就呼叫 accept_split，並用 message 回一句話。'
-                       % '、'.join(short_name(p) for p in answer['dog1']),
+            self._turn(d1, '狗2 對你說：「%s」它想改分法：你負責 %s，它負責 %s。同意就呼叫 accept_split，並用 message 回一句話。'
+                       % (heard['dog2'], '、'.join(short_name(p) for p in answer['dog1']),
+                          '、'.join(short_name(p) for p in answer['dog2'])),
                        {'accept_split': accept1, 'counter_split': counter1})
             if agreed:
                 final = {'dog1': answer['dog1'], 'dog2': answer['dog2']}
@@ -270,8 +287,12 @@ class Mission:
                 line = '%s沒有。' if outcome == 'not_here' else '%s走不到，跳過。'
                 self._say(dog.key, partner.key, line % short_name(point_id))
             self._state(dog, '搜尋 %s' % target)
-            results[dog.key] = dog.toolbox.search(target, split[dog.key], should_stop=lambda: other_found(dog),
-                                                  on_point=on_point, looks_per_point=LOOKS_PER_POINT)
+            try:
+                results[dog.key] = dog.toolbox.search(target, split[dog.key], should_stop=lambda: other_found(dog),
+                                                      on_point=on_point, looks_per_point=LOOKS_PER_POINT)
+            except Exception as e:  # e.g. the dog lost its pose: its points were not searched
+                results[dog.key] = {'status': 'error', 'reason': str(e) or type(e).__name__, 'checked': [],
+                                    'unreachable': []}
             with lock:
                 order.append(dog.key)
         threads = [threading.Thread(target=one, args=(d,), daemon=True) for d in self.dogs.values()]
@@ -286,30 +307,33 @@ class Mission:
             return None, results, order[-1]
         finder = found[0]
         r = results[finder.key]
-        return (finder, r.get('name', target), r.get('object_x'), r.get('object_y')), results, order[-1]
+        beside = r.get('status') == 'reached'  # the walk next to it may fail (no room, Nav2) after it was seen
+        return (finder, r.get('name', target), r.get('object_x'), r.get('object_y'), beside), results, order[-1]
 
-    def _meet(self, target, finder, name, x, y):
+    def _meet(self, target, finder, name, x, y, beside):
         partner = self._partner(finder)
         facts = found_facts(name, x, y)
+        where = '你現在站在它旁邊' if beside else '但你走不到它旁邊，現在停在看得到它的地方'
         self._state(finder, '找到%s' % name)
         told = {}
 
         def report(args):
-            told['yes'] = True
-            self._say(finder.key, partner.key, (self._message(args) or '找到了！') + facts)
+            told['message'] = self._message(args) or '找到了！'
+            self._say(finder.key, partner.key, told['message'] + facts)
             return {'status': 'ok'}
-        self._turn(finder, '你找到「%s」了，在 (%.2f, %.2f)，你現在站在它旁邊。請呼叫 report_found，用 message 告訴%s。'
-                   % (name, x, y, partner.name), {'report_found': report})
+        self._turn(finder, '你找到「%s」了，在 (%.2f, %.2f)，%s。請呼叫 report_found，用 message 告訴%s。'
+                   % (name, x, y, where, partner.name), {'report_found': report})
         if not told:
-            self._say(finder.key, partner.key, '找到了！' + facts)
+            told['message'] = '找到了！'
+            self._say(finder.key, partner.key, told['message'] + facts)
         walked = {}
 
         def walk(args):
             walked['yes'] = True
             self._say(partner.key, finder.key, self._message(args) or '收到，我過去。')
             return self._walk_to(partner, finder)
-        self._turn(partner, '%s對你說找到「%s」了，在 (%.2f, %.2f)。請呼叫 go_to_partner，用 message 回一句話，'
-                            '然後你會走過去會合。' % (finder.name, name, x, y), {'go_to_partner': walk})
+        self._turn(partner, '%s對你說：「%s」它找到「%s」了，在 (%.2f, %.2f)。請呼叫 go_to_partner，用 message 回一句話，'
+                            '然後你會走過去會合。' % (finder.name, told['message'], name, x, y), {'go_to_partner': walk})
         if not walked:
             self._log('%s 沒有回應，用預設做法走過去會合' % partner.name, partner.key)
             self._walk_to(partner, finder)
@@ -323,7 +347,8 @@ class Mission:
         self._turn(finder, '請呼叫 tell_user，用 message 告訴使用者找到了「%s」，以及你們現在在哪裡。' % name,
                    {'tell_user': tell})
         if not said:
-            self._say(finder.key, 'you', '%s找到了，我站在它旁邊。' % name + facts)
+            self._say(finder.key, 'you', ('%s找到了，我站在它旁邊。' if beside else '%s找到了，但我走不到它旁邊。') % name
+                      + facts)
         self._state(finder, '待命')
         self._state(partner, '待命')
 
@@ -335,24 +360,34 @@ class Mission:
             self._say(partner.key, finder.key, '你旁邊沒有地方可以站，我在這裡等你。')
             return {'status': 'blocked', 'reason': 'no room to stand near the partner'}
         self._state(partner, '走向%s' % finder.name)
-        partner.robot.clear_cancel()
+        # no clear_cancel here: a Stop pressed while the spot was worked out must hold (the search cleared both dogs)
         return partner.toolbox._navigate(partner.robot.pose(), spot)
 
     def _summary_not_found(self, target, results, last):
         dog = self.dogs[last]
         checked = [p for r in results.values() for p in r.get('checked', [])]
         unreachable = [p for r in results.values() for p in r.get('unreachable', [])]
-        facts = '（查過：%s；走不到：%s）' % ('、'.join(short_name(p) for p in checked) or '無',
-                                       '、'.join(short_name(p) for p in unreachable) or '無')
+        failed = {key: r.get('reason') or r.get('status') for key, r in results.items()
+                  if r.get('status') in ('error', 'canceled')}
+        facts = '（查過：%s；走不到：%s' % ('、'.join(short_name(p) for p in checked) or '無',
+                                     '、'.join(short_name(p) for p in unreachable) or '無')
+        facts += ''.join('；%s沒辦法搜尋：%s' % (NAMES[key], why) for key, why in failed.items()) + '）'
+        if failed:
+            situation = '有一隻沒辦法完成搜尋（%s），所以不能說都沒有' % '；'.join(
+                '%s：%s' % (NAMES[key], why) for key, why in failed.items())
+            default = '這次沒辦法找完，%s。' % '、'.join('%s沒辦法搜尋' % NAMES[key] for key in failed)
+        else:
+            situation, default = '你們都沒找到', '我們都沒找到%s。' % target
         said = {}
 
         def tell(args):
             said['yes'] = True
-            self._say(dog.key, 'you', (self._message(args) or '都沒找到。') + facts)
+            self._say(dog.key, 'you', (self._message(args) or default) + facts)
             return {'status': 'ok'}
-        self._turn(dog, '你們都沒找到「%s」。請呼叫 tell_user，用 message 告訴使用者。' % target, {'tell_user': tell})
+        self._turn(dog, '找「%s」的結果：%s。請呼叫 tell_user，用 message 告訴使用者。' % (target, situation),
+                   {'tell_user': tell})
         if not said:
-            self._say(dog.key, 'you', '我們都沒找到%s。' % target + facts)
+            self._say(dog.key, 'you', default + facts)
         for d in self.dogs.values():
             self._state(d, '待命')
 
@@ -393,8 +428,12 @@ class TeamSession:
         def job():
             try:
                 if kind == 'search':
-                    self._mission = self.new_mission(self._emit)
-                    self._mission.run(text)
+                    try:
+                        self._mission = self.new_mission(self._emit)
+                        self._mission.run(text)
+                    except Exception as e:
+                        message = str(e) if type(e).__name__ == 'GeminiError' else type(e).__name__
+                        self._emit(Event('log', None, None, '出錯了：%s' % message))
                 else:
                     self._emit(Event('user', 'you', None, text))
                     try:
