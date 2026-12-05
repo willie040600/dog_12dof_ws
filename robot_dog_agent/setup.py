@@ -21,6 +21,7 @@ setup(
             'chat = robot_dog_agent.chat:main',
             'gui = robot_dog_agent.gui:main',
             'phone = robot_dog_agent.phone:main',
+            'team = robot_dog_agent.team_app:main',
             'agent_eval = robot_dog_agent.agent_eval:main',
         ],
     },
