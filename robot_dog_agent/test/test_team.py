@@ -321,3 +321,9 @@ def test_session_stop_cancels_both(tmp_path):
     s.state = 'busy'
     s.stop()
     assert r1._cancel and r2._cancel
+
+
+def test_session_pose_before_robots_is_none():
+    from robot_dog_agent.team import TeamSession
+    s = TeamSession({}, {}, None, state='starting')
+    assert s.pose('dog1') is None and s.pose('dog2') is None

@@ -135,8 +135,8 @@ def create(args, api_key, make_llm=None, memory_path=None):
             return answer.strip('「」"\'。 ') or None
         session.robots, session.agents = robots, agents
         session.new_mission = lambda emit: Mission(dogs['dog1'], dogs['dog2'], memory, truth, emit, extract)
+        log(READY)  # before idle: whoever waits for idle finds the line there
         session.set_state('idle')
-        log(READY)
     threading.Thread(target=start, daemon=True).start()
     window.team_parts = parts
     return window, session, feeds

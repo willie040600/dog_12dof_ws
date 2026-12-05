@@ -419,8 +419,12 @@ class TeamSession:
             robot.cancel()
 
     def pose(self, key):
+        """(x, y, yaw) of the dog now, or None (not started yet, or no transform); never waits."""
+        robot = self.robots.get(key)
+        if robot is None:
+            return None
         try:
-            return self.robots[key].pose(wait=0)
+            return robot.pose(wait=0)
         except (RuntimeError, TypeError):
             return None
 
