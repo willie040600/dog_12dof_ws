@@ -63,62 +63,86 @@ cd ~/IsaacLab && uv sync --extra isaacsim --locked
 
 下面的 `OMNI_KIT_ACCEPT_EULA=yes` 代表你接受 Isaac Sim 的授權條款（EULA），請先確認可以接受。
 
-## 啟動導航
+## 啟動
 
-開兩個終端機。
+每次都是三個終端機，依序開：**模擬器 → Nav2 → 你要用的程式**。
 
-終端 1，Isaac Sim：
+| 想做什麼 | 模擬器 | Nav2 | 程式 |
+|---|---|---|---|
+| 視窗版：相機、地圖、認東西 | 一隻 | 一隻 | `gui` |
+| 手機版（同一個 Wi-Fi） | 一隻 | 一隻 | `phone` |
+| 終端機文字聊天 | 一隻 | 一隻 | `chat` |
+| 兩隻狗分工找東西 | `--dogs 2` | `dogs:=2` | `team` |
 
-```bash
-source /opt/ros/jazzy/setup.bash
-cd ~/IsaacLab && export OMNI_KIT_ACCEPT_EULA=yes
-uv run --extra isaacsim python ~/dog_12dof_ws/robot_dog_description/isaac/robot_dog_nav_sim.py
-```
+**每個新開的終端機都要先 `source`**（下面的指令都已經寫進去）；沒有 source 會出現 `Package not found`。
+`git pull` 更新程式後，先照[安裝](#2-這個專案)最後一步重新 `colcon build` 一次。
 
-等機器狗出現後，在終端 2 啟動 Nav2：
+### 一隻狗
 
-```bash
-cd ~/dog_12dof_ws && source install/setup.bash
-ros2 launch robot_dog_navigation nav.launch.py slam:=False
-```
-
-`slam:=False` 用 repo 裡的地圖定位；不加就是邊走邊建圖。
-
-預設不開 RViz，比較省資源。想在地圖上點目標時，指令後面加 `rviz:=true`，再在 RViz 按 **Nav2 Goal**，點地圖上的目標。
-
-## 用中文指揮機器狗
-
-Nav2 啟動後，可以在第三個終端機用自然語言下指令（需要 Google AI Studio 的免費 Gemini API key）：
+終端 1，Isaac Sim。等機器狗出現在畫面上，再開終端 2：
 
 ```bash
-cd ~/dog_12dof_ws && source install/setup.bash
-ros2 run robot_dog_agent chat
+source /opt/ros/jazzy/setup.bash && cd ~/IsaacLab && export OMNI_KIT_ACCEPT_EULA=yes && uv run --extra isaacsim python ~/dog_12dof_ws/robot_dog_description/isaac/robot_dog_nav_sim.py
 ```
 
-```
-你> 先去廚房，再回起點
-```
-
-也有視窗版，裡面看得到機器狗的相機畫面和地圖，還有地點按鈕和停止按鈕；在地圖上點一下，狗就走過去。視窗版的狗還會用相機認東西：巡邏一圈記住家具在哪，之後說「去沙發旁邊」就會自己走過去（Isaac Sim 不能加 `--no-camera`）：
+終端 2，Nav2（`slam:=False` 用 repo 裡的地圖定位；不加就是邊走邊建圖）：
 
 ```bash
-cd ~/dog_12dof_ws && source install/setup.bash
-ros2 run robot_dog_agent gui
+cd ~/dog_12dof_ws && source install/setup.bash && ros2 launch robot_dog_navigation nav.launch.py slam:=False
 ```
 
-兩隻狗也可以一起找東西：`ros2 run robot_dog_agent team`，牠們分工、互相回報、找到後會合，對話都顯示在視窗裡。
+終端 3，三選一（`gui` 和 `phone` 不能同時開）：
 
-模擬器可以放兩隻狗（`--dogs 2` 加 `nav.launch.py dogs:=2`），各有一套 Nav2、共用地圖、互相避開，見
-[robot_dog_navigation/README.md](robot_dog_navigation/README.md) 的「兩隻狗」。
+```bash
+cd ~/dog_12dof_ws && source install/setup.bash && ros2 run robot_dog_agent gui
+```
 
-也有 Android 手機版，在家裡的 Wi-Fi 上用手機做到視窗版能做的事（電腦端執行 `ros2 run robot_dog_agent phone`，和 `gui` 二選一）。
-app 見 [robot_dog_phone/README.md](robot_dog_phone/README.md)。
+```bash
+cd ~/dog_12dof_ws && source install/setup.bash && ros2 run robot_dog_agent phone
+```
 
-申請 key、能說的話、地點表和限制見 [robot_dog_agent/README.md](robot_dog_agent/README.md)。
+```bash
+cd ~/dog_12dof_ws && source install/setup.bash && ros2 run robot_dog_agent chat
+```
+
+- `gui`：看得到相機畫面和地圖，有地點按鈕和停止按鈕，在地圖上點一下狗就走過去。狗會用相機認東西：巡邏一圈記住家具在哪，之後說「去沙發旁邊」就會自己走過去（這時 Isaac Sim 不能加 `--no-camera`）。
+- `phone`：在家裡的 Wi-Fi 上用 Android 手機做到視窗版能做的事，app 見 [robot_dog_phone/README.md](robot_dog_phone/README.md)。
+- `chat`：在終端機打字，例如 `你> 先去廚房，再回起點`。
+
+### 兩隻狗一起找東西
+
+終端 1，模擬器放兩隻狗（兩隻都有相機）：
+
+```bash
+source /opt/ros/jazzy/setup.bash && cd ~/IsaacLab && export OMNI_KIT_ACCEPT_EULA=yes && uv run --extra isaacsim python ~/dog_12dof_ws/robot_dog_description/isaac/robot_dog_nav_sim.py --dogs 2
+```
+
+終端 2，兩套 Nav2（自動用定位模式，共用地圖、互相避開）：
+
+```bash
+cd ~/dog_12dof_ws && source install/setup.bash && ros2 launch robot_dog_navigation nav.launch.py dogs:=2
+```
+
+終端 3，小隊視窗：
+
+```bash
+cd ~/dog_12dof_ws && source install/setup.bash && ros2 run robot_dog_agent team
+```
+
+等時間軸出現「可以開始了」，輸入「幫我找洗衣機」：兩隻會分工、互相回報，找到後另一隻走過去會合，對話都顯示在視窗裡。
+也可以只叫一隻，例如「狗2 去廚房」。「全部停止」會讓兩隻都停下。細節見 [robot_dog_agent/README.md](robot_dog_agent/README.md) 的「兩隻狗一起找東西」
+和 [robot_dog_navigation/README.md](robot_dog_navigation/README.md) 的「兩隻狗」。
+
+### 其他
+
+- **Gemini API key**：`gui`、`phone`、`chat`、`team` 都需要 Google AI Studio 的免費 key，申請和設定見 [robot_dog_agent/README.md](robot_dog_agent/README.md)。那裡也有能說的話、地點表和限制。
+- **不開模擬器先看介面**：`gui`、`phone`、`chat`、`team` 都可以加 `--no-robot`，用假狗、沒有相機，也不用開 Nav2。
+- **RViz**：預設不開，比較省資源。想在地圖上點目標時，Nav2 指令後面加 `rviz:=true`，再在 RViz 按 **Nav2 Goal**。
+- **關閉**：每個終端機按 Ctrl+C。Nav2 關閉時的 `SIGKILL`、`Magick: abort due to signal 11` 訊息可以不用理會。
 
 ## 確認裝好了
 
-Nav2 啟動後，開第三個終端機，讓機器狗自動走完五個目標：
+一隻狗的 Nav2 啟動後，開第三個終端機，讓機器狗自動走完五個目標：
 
 ```bash
 cd ~/dog_12dof_ws && source install/setup.bash
@@ -157,7 +181,7 @@ cd ~/dog_12dof_ws/robot_dog_agent && python3 -m pytest test -q
 | `robot_dog_description/` | 機器人模型、Isaac Sim 腳本、公寓場景、策略 | [README](robot_dog_description/README.md) |
 | `robot_dog_description/isaaclab/` | 用 Isaac Lab 訓練行走策略 | [README](robot_dog_description/isaaclab/README.md) |
 | `robot_dog_navigation/` | Nav2、SLAM / AMCL、地圖、評估腳本 | [README](robot_dog_navigation/README.md) |
-| `robot_dog_agent/` | 用中文下指令的 Gemini agent | [README](robot_dog_agent/README.md) |
+| `robot_dog_agent/` | 用中文下指令的 Gemini agent：終端機、視窗版、手機伺服器、兩隻狗小隊 | [README](robot_dog_agent/README.md) |
 | `robot_dog_phone/` | Android 手機遙控 app（Kotlin + Jetpack Compose） | [README](robot_dog_phone/README.md) |
 | `docs/superpowers/` | 設計規格與實作計畫 | |
 
