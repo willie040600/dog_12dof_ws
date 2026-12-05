@@ -3,6 +3,8 @@ import threading
 import time
 
 import rclpy
+from builtin_interfaces.msg import Duration
+from nav2_msgs.action import NavigateToPose, Spin
 from nav2_simple_commander.robot_navigator import BasicNavigator
 from lifecycle_msgs.srv import GetState
 from rclpy.logging import LoggingSeverity
@@ -11,6 +13,7 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from robot_dog_agent.nav_calls import wait_future
 from robot_dog_agent.robot import CANCELED, NavResult, turn_in_place
 from robot_dog_navigation.nav_eval import make_pose, sim_seconds, yaw_of
 
@@ -19,6 +22,8 @@ POSE_WAIT = 5.0        # s of wall time to wait for map->base_footprint
 HEADING_SLACK = 0.1    # rad; a heading this close to the wanted one is left alone
 LOCALIZATION_WAIT = 60.0  # the same at start-up, when AMCL / slam_toolbox may still be coming up
 NAV2_ANSWER_WAIT = 2.0    # s of wall time for bt_navigator to say whether it is active, before asking again
+SEND_WAIT = 10.0   # s of wall time for Nav2 to take a goal (BasicNavigator waits for ever: a dead Nav2 would hold
+CANCEL_WAIT = 5.0  # the shared Nav2 lock for good); and for it to take a cancel
 
 
 class Nav2Robot:
@@ -122,8 +127,8 @@ class Nav2Robot:
             # position stops as soon as it is within the goal checker's 0.25 rad, about 12 deg short
             if abs(angle) < HEADING_SLACK / 5.0:
                 return NavResult('reached', '', 0.0)
-            return self._wait(lambda: nav.spin(spin_dist=angle, time_allowance=30), t0, None)
-        result = self._wait(lambda: nav.goToPose(make_pose(nav, x, y, yaw)), t0, on_progress)
+            return self._wait(lambda: self._spin_goal(angle, 30), t0, None)
+        result = self._wait(lambda: self._pose_goal(make_pose(nav, x, y, yaw)), t0, on_progress)
         if result.status != 'reached':
             return result
         # Nav2 stops turning once the heading is inside its 0.25 rad tolerance (measured: up to 0.37 rad off in
@@ -131,10 +136,45 @@ class Nav2Robot:
         pose = self.pose()
         rest = turn_in_place(pose, pose[0], pose[1], yaw)
         if abs(rest) > HEADING_SLACK:
-            trim = self._wait(lambda: nav.spin(spin_dist=rest, time_allowance=15), t0, None)
+            trim = self._wait(lambda: self._spin_goal(rest, 15), t0, None)
             if trim.status == 'canceled':
                 return trim
         return NavResult('reached', '', self._now() - t0)
+
+    def _spin_for(self, future, timeout):
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=timeout)
+
+    def _send(self, client, goal):
+        """BasicNavigator's goToPose / spin, but waiting for Nav2 only so long and holding the lock only briefly."""
+        nav, end = self.node, time.monotonic() + SEND_WAIT
+        while not client.wait_for_server(timeout_sec=1.0):
+            if time.monotonic() > end:
+                return False
+        future = client.send_goal_async(goal, nav._feedbackCallback)
+        if not wait_future(self._spin_for, future, self._nav_lock, SEND_WAIT):
+            return False
+        handle = future.result()
+        if handle is None or not handle.accepted:
+            return False
+        nav.goal_handle, nav.result_future = handle, handle.get_result_async()
+        return True
+
+    def _pose_goal(self, pose):
+        goal = NavigateToPose.Goal()
+        goal.pose = pose
+        return self._send(self.node.nav_to_pose_client, goal)
+
+    def _spin_goal(self, angle, allowance):
+        goal = Spin.Goal()
+        goal.target_yaw = float(angle)
+        goal.time_allowance = Duration(sec=int(allowance))
+        return self._send(self.node.spin_client, goal)
+
+    def _cancel_task(self):
+        """BasicNavigator's cancelTask with a time limit."""
+        nav = self.node
+        if nav.result_future and nav.goal_handle is not None:
+            wait_future(self._spin_for, nav.goal_handle.cancel_goal_async(), self._nav_lock, CANCEL_WAIT)
 
     def _locked(self, call):
         """call() holding the Nav2 lock (it spins the BasicNavigator node; see nav_lock)."""
@@ -152,17 +192,17 @@ class Nav2Robot:
         nav.feedback = None  # BasicNavigator keeps the last task's feedback, which may be of another type
         if self._cancel.is_set():  # Stop came before this started: while waiting for the model, or a step ago
             return NavResult('canceled', CANCELED, self._now() - t0)
-        if not self._locked(send):
-            return NavResult('failed', 'Nav2 rejected the goal', self._now() - t0)
+        if not send():
+            return NavResult('failed', 'Nav2 did not take the goal', self._now() - t0)
         last, ended = time.monotonic(), None
         try:
             while not self._done(nav):
                 if ended is None and self._cancel.is_set():
                     ended = ('canceled', CANCELED)
-                    self._locked(nav.cancelTask)
+                    self._cancel_task()
                 if ended is None and self._now() - t0 > self.timeout:
                     ended = ('timeout', 'no arrival within %.0f s' % self.timeout)
-                    self._locked(nav.cancelTask)
+                    self._cancel_task()
                 if on_progress and ended is None and time.monotonic() - last >= PROGRESS_PERIOD:
                     last = time.monotonic()
                     feedback = nav.getFeedback()
@@ -170,11 +210,12 @@ class Nav2Robot:
                         on_progress(feedback.distance_remaining)
         except KeyboardInterrupt:
             ended = ('canceled', CANCELED)
-            self._locked(nav.cancelTask)
-            while not self._done(nav):
+            self._cancel_task()
+            end = time.monotonic() + CANCEL_WAIT
+            while not self._done(nav) and time.monotonic() < end:
                 pass
         except BaseException:
-            self._locked(nav.cancelTask)  # never leave the dog walking with nobody watching
+            self._cancel_task()  # never leave the dog walking with nobody watching
             raise
         elapsed = self._now() - t0
         if ended:
