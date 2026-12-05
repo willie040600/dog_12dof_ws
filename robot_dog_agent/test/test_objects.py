@@ -85,3 +85,36 @@ def test_find(tmp_path):
     m, _ = memory(tmp_path)
     m.add(seen('沙發', 0.0, 0.0))
     assert m.find('obj_1').name == '沙發' and m.find('obj_9') is None
+
+
+def test_remove_one_item(tmp_path):
+    m, _ = memory(tmp_path)
+    m.add(seen('沙發', 0.0, 0.0))
+    m.add(seen('茶几', 3.0, 0.0))
+    assert m.remove('obj_1') is True
+    again, _ = memory(tmp_path)
+    assert [(i.id, i.name) for i in again.items] == [('obj_2', '茶几')]
+
+
+def test_remove_unknown_is_false(tmp_path):
+    m, _ = memory(tmp_path)
+    assert m.remove('obj_9') is False
+
+
+def test_concurrent_adds_keep_both(tmp_path):
+    import threading
+    m, _ = memory(tmp_path)
+
+    def add_many(prefix):
+        for k in range(200):
+            m.add(seen('%s%d' % (prefix, k), float(k), 0.0))
+    threads = [threading.Thread(target=add_many, args=(p,)) for p in ('甲', '乙')]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    with open(str(tmp_path / 'objects.json')) as f:
+        data = json.load(f)
+    assert len(data['items']) == 400
+    again, _ = memory(tmp_path)
+    assert len(again.items) == 400 and len({i.id for i in again.items}) == 400

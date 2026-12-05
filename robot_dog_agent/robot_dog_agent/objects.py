@@ -6,6 +6,7 @@ to the average of all its sightings. Kept in a JSON file so it survives a restar
 import json
 import math
 import os
+import threading
 import time
 from collections import namedtuple
 
@@ -19,17 +20,32 @@ class ObjectMemory:
     def __init__(self, path=MEMORY_PATH, clock=time.time):
         self.path, self.clock = path, clock
         self._items, self._next = {}, 1
+        self._lock = threading.RLock()  # two dogs' eyes add at the same time (spec 2026-12-05, 6)
         self._load()
 
     @property
     def items(self):
-        return sorted(self._items.values(), key=lambda i: int(i.id.split('_')[1]))
+        with self._lock:
+            return sorted(self._items.values(), key=lambda i: int(i.id.split('_')[1]))
 
     def find(self, item_id):
-        return self._items.get(item_id)
+        with self._lock:
+            return self._items.get(item_id)
+
+    def remove(self, item_id):
+        """Forget one thing (it was not there when a dog went to look); False when there is no such id."""
+        with self._lock:
+            if self._items.pop(item_id, None) is None:
+                return False
+            self._save()
+            return True
 
     def add(self, seen):
         """Remember a sighting (vision.Seen); returns the id of the item it now belongs to."""
+        with self._lock:
+            return self._add(seen)
+
+    def _add(self, seen):
         match = min((i for i in self._items.values()
                      if i.name == seen.name and math.hypot(i.x - seen.x, i.y - seen.y) <= MERGE_DISTANCE),
                     key=lambda i: math.hypot(i.x - seen.x, i.y - seen.y), default=None)
@@ -46,16 +62,19 @@ class ObjectMemory:
 
     def clear(self):
         """Forget everything; ids go on counting, so an old id never names a new thing."""
-        self._items = {}
-        self._save()
+        with self._lock:
+            self._items = {}
+            self._save()
 
     def snapshot(self):
         """Everything remembered, to put back with restore()."""
-        return dict(self._items), self._next
+        with self._lock:
+            return dict(self._items), self._next
 
     def restore(self, state):
-        self._items, self._next = dict(state[0]), max(state[1], self._next)
-        self._save()
+        with self._lock:
+            self._items, self._next = dict(state[0]), max(state[1], self._next)
+            self._save()
 
     def _load(self):
         try:
