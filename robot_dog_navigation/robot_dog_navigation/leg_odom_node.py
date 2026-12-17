@@ -1,6 +1,6 @@
 """Leg odometry: /legs_odom (odom -> base_footprint, planar) and /legs/base_lin_vel from the noisy joints and IMU (spec 2026-12-17).
 
-Reads /joint_states_noisy (positions, velocities and the efforts: which feet stand comes from the calf torque) and /imu_noisy (sensor_noise_node) and, once, the first /odom_gt for the start pose
+Reads /joint_states_noisy (positions, velocities and the efforts: which feet stand comes from the calf torque) and /imu_noisy (sensor_noise_node) and the latest /odom_gt, only for the start pose (the first one, and after a clock restart: a pose from the same time)
 (on the real dog that start is AMCL's initial pose). The method and its settings (config/leg_odometry.yaml)
 are in leg_odometry_math.py. odom_footprint_node turns /legs_odom into /odom and the TF when odom:=legs.
 """
@@ -14,7 +14,7 @@ from sensor_msgs.msg import Imu, JointState
 from robot_dog_navigation.dataclass_params import declare_dataclass
 from robot_dog_navigation.footprint_math import rpy_to_quat, split_footprint
 from robot_dog_navigation.leg_kinematics_math import load_legs
-from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry
+from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry, truth_is_fresh
 
 
 class LegOdomNode(Node):
@@ -27,7 +27,8 @@ class LegOdomNode(Node):
         if not urdf:
             raise ValueError('leg_odom_node needs the robot_description parameter (the URDF text)')
         self.odo = LegOdometry(load_legs(urdf), declare_dataclass(self, LegConfig))
-        self.start = None      # (x, y, yaw) of the first /odom_gt
+        self.truth = None      # (stamp in s, (x, y, yaw)) of the latest /odom_gt
+        self.max_gap = self.odo.config.max_gap
         self.imu = None        # the latest /imu_noisy
         self.pub = self.create_publisher(Odometry, 'legs_odom', 10)
         self.vel_pub = self.create_publisher(TwistStamped, 'legs/base_lin_vel', 10)
@@ -36,24 +37,28 @@ class LegOdomNode(Node):
         self.create_subscription(JointState, 'joint_states_noisy', self.on_joints, 10)
 
     def on_gt(self, msg):
-        if self.start is None:
-            p, o = msg.pose.pose.position, msg.pose.pose.orientation
-            self.start = split_footprint((p.x, p.y, p.z), (o.x, o.y, o.z, o.w))[0]
+        p, o, s = msg.pose.pose.position, msg.pose.pose.orientation, msg.header.stamp
+        self.truth = (s.sec + s.nanosec * 1e-9, split_footprint((p.x, p.y, p.z), (o.x, o.y, o.z, o.w))[0])
 
     def on_imu(self, msg):
         self.imu = msg
 
     def on_joints(self, msg):
-        if self.start is None or self.imu is None:
+        if self.truth is None or self.imu is None:
+            return
+        stamp = msg.header.stamp
+        t = stamp.sec + stamp.nanosec * 1e-9
+        if not truth_is_fresh(self.truth[0], t, self.max_gap):
+            self.get_logger().warning('waiting for an /odom_gt from the same time as /joint_states_noisy (the clock jumped?): message dropped', throttle_duration_sec=5.0)
             return
         if len(msg.effort) != len(msg.name):
             self.get_logger().warning('/joint_states_noisy has no joint efforts: the leg odometry needs the calf torque to tell which feet stand; message dropped', throttle_duration_sec=5.0)
             return
-        o, g, stamp = self.imu.orientation, self.imu.angular_velocity, msg.header.stamp
+        o, g = self.imu.orientation, self.imu.angular_velocity
         restarts = self.odo.restarts
         try:
-            s = self.odo.update(stamp.sec + stamp.nanosec * 1e-9, dict(zip(msg.name, msg.position)),
-                                dict(zip(msg.name, msg.velocity)), dict(zip(msg.name, msg.effort)), (o.x, o.y, o.z, o.w), (g.x, g.y, g.z), self.start)
+            s = self.odo.update(t, dict(zip(msg.name, msg.position)),
+                                dict(zip(msg.name, msg.velocity)), dict(zip(msg.name, msg.effort)), (o.x, o.y, o.z, o.w), (g.x, g.y, g.z), self.truth[1])
         except KeyError as e:
             self.get_logger().warning('joint %s is missing from /joint_states_noisy: message dropped' % e, throttle_duration_sec=5.0)
             return

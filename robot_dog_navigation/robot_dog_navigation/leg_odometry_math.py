@@ -29,6 +29,12 @@ class LegConfig:
     max_gap: float = 0.5                # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
 
 
+def truth_is_fresh(truth_t, t, max_gap):
+    """True when the true pose stamped truth_t can start the odometry at message time t: within max_gap of it.
+    A pose from before a clock restart (the stamps jumped back) is the old world and must not be used."""
+    return abs(t - truth_t) <= max_gap
+
+
 class LegOdometry:
     def __init__(self, legs, config):
         self.legs = legs

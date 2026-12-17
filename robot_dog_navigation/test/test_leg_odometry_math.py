@@ -7,7 +7,7 @@ from pytest import approx
 
 from robot_dog_navigation.footprint_math import rpy_to_quat
 from robot_dog_navigation.leg_kinematics_math import load_legs
-from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry
+from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry, truth_is_fresh
 from robot_dog_navigation.sensor_noise_math import NoiseConfig, SensorNoise
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -224,3 +224,13 @@ def test_clock_restart_reanchors():
     assert after.x == approx(3.0 + 0.3 * 0.02 * math.cos(0.5))
     assert after.y == approx(1.0 + 0.3 * 0.02 * math.sin(0.5))
     assert odo.restarts == 1
+
+
+def test_a_true_pose_from_before_a_clock_restart_cannot_start_the_odometry():
+    """The odometry starts (and re-starts after a clock jump) from the true pose, so that pose must be from about the same time."""
+    assert truth_is_fresh(100.0, 100.02, 0.5)
+    assert truth_is_fresh(100.0, 100.5, 0.5)                       # exactly max_gap: still fine
+    assert truth_is_fresh(100.02, 100.0, 0.5)                      # the pose may also be a little newer
+    assert not truth_is_fresh(100.0, 100.6, 0.5)
+    assert not truth_is_fresh(100.0, 0.3, 0.5)                     # the clock went back: this pose is the old world
+    assert not truth_is_fresh(0.3, 100.0, 0.5)
