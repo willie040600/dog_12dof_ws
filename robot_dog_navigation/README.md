@@ -116,7 +116,7 @@ ros2 run robot_dog_navigation send_goal --ns dog2 -2.5 -0.3 180
 | robot_state_publisher | `/joint_states`、`robot_dog.urdf.xacro sim_mode:=none` | 腿與感測器 TF |
 | `odom_footprint_node` | `/odom_gt`（Isaac Sim 真值，`odom→base_link`） | `/odom`（`odom→base_footprint`，平面）、TF `odom→base_footprint`、`base_footprint→base_link`（高度、roll、pitch）；`odom:=drift` 時平面部分改為會漂的里程計 |
 | `sensor_noise_node`（`odom:=legs`） | `/imu`、`/joint_states` | `/imu_noisy`、`/joint_states_noisy`（加了雜訊；只有腿式里程計讀它們） |
-| `leg_odom_node`（`odom:=legs`） | `/joint_states_noisy`、`/imu_noisy`、第一則 `/odom_gt`（只當起點） | `/legs_odom`（`odom→base_footprint`，平面）、`/legs/base_lin_vel`（機身座標系的速度，目前沒人訂閱） |
+| `leg_odom_node`（`odom:=legs`） | `/joint_states_noisy`、`/imu_noisy`、`/odom_gt`（只當起點，開機和時鐘重開時用） | `/legs_odom`（`odom→base_footprint`，平面）、`/legs/base_lin_vel`（機身座標系的速度，目前沒人訂閱） |
 | `scan_ground_filter_node` | `/scan` + TF `odom→laser_link` | `/scan_filtered`：在 `odom` 中高度 < 0.05 m 的回波設為 `inf` |
 
 TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip、thigh、calf，imu_link，laser_link，camera_link → camera_optical_link}`
@@ -174,11 +174,11 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
 
 做法（`leg_odometry_math.py`，純 Python，有單元測試）：
 1. 用 URDF 的關節鏈（`leg_kinematics_math.py`）算每隻腳相對機身的位置 `p` 和速度 `v = J q̇`。
-2. 哪些腳著地看**小腿力矩**（每隻腳最後一個關節）：力矩絕對值 ≥ 四腳中最大者的一半（`stance_load_fraction`），而且 ≥ `min_load`（0.5 N·m）的腳算著地。
+2. 哪些腳著地看**小腿力矩**（每隻腳最後一個關節）：力矩絕對值 ≥ 四腳中最大者的一半（`stance_load_fraction`），而且 ≥ `min_load`（1.5 N·m）的腳算著地（0.5 時，力矩雜訊 0.3 N·m 本身就讓三分之一的訊息裡有一隻腳「著地」；1.5 高於雜訊的 5 倍，又低於走路時著地腳的小腿力矩 p1 1.45 的量級）。
    這需要真狗回報關節力矩或馬達電流。（用腳的高度和垂直速度判斷行不通：這個策略的遊腳只離地約 0.4 cm，見下面第一次里程碑量測。）
-3. 著地的腳不動 ⇒ 機身速度 = −(v + ω × p)（ω 是陀螺儀），對著地腳平均後做一階低通；沒有腳著地時維持上一個值。
+3. 著地的腳不動 ⇒ 機身速度 = −(v + ω × p)（ω 是陀螺儀），對著地腳平均後做一階低通；沒有腳著地時維持上一個值，最多 `hold_time`（0.3 s）；再久就停止積分、速度歸零，節點每 5 秒警告一次（`lost_contact`，狗被抱起、跌倒或力矩讀值全是零時會這樣）。
    濾波後的平面速度小於 `min_speed`（0.02 m/s）就當作靜止、不積分（零速度更新）；比這慢的真實移動不會被積分。
-4. 航向取 IMU 的 yaw，把機身速度轉到 odom 座標系，積分成 x、y。起點取第一則 `/odom_gt`（真狗上是 AMCL 的初始位姿）。
+4. 航向取 IMU 的 yaw，把機身速度轉到 odom 座標系，積分成 x、y。起點取 `/odom_gt` 的位姿（真狗上是 AMCL 的初始位姿）：開機時第一則，模擬器重開（時鐘往回跳超過 `max_gap`）後則取當下與關節訊息同一時間的那則，不再用最早看到的那一則。
 
 模擬的 IMU 和關節都是完美的，所以 `sensor_noise_node` 先給它們加雜訊（`config/sensor_noise.yaml`；種子固定，第二隻狗加 1）。
 **這些數字都是我的猜測，不是量出來的**，要換成真 IMU 和真馬達編碼器的規格：
@@ -191,7 +191,7 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
 | `joint_position_noise` / `joint_velocity_noise` | 0.002 rad / 0.05 rad/s | 每個關節的位置、速度 |
 | `joint_effort_noise` | 0.3 N·m | 每個關節的力矩（著地判斷讀它） |
 
-腿式里程計自己的設定在 `config/leg_odometry.yaml`：`stance_load_fraction` 0.5、`min_load` 0.5 N·m、`velocity_tau` 0.1 s、`min_speed` 0.02 m/s、`max_gap` 0.5 s（在一段錄下來的模擬資料上調的）。
+腿式里程計自己的設定在 `config/leg_odometry.yaml`：`stance_load_fraction` 0.5、`min_load` 1.5 N·m、`velocity_tau` 0.1 s、`min_speed` 0.02 m/s、`hold_time` 0.3 s、`max_gap` 0.5 s（在一段錄下來的模擬資料上調的）。
 
 限制：只假設平地、點足、沒有加速度計融合（IMU 只用方向和角速度）；只測定位模式。
 `ros2 launch robot_dog_navigation leg_odom.launch.py` 可以單獨啟動這兩個節點，導航仍用真實的里程計，只用來把估計和真值比對。
