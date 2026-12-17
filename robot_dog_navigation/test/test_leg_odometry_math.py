@@ -107,6 +107,37 @@ def test_airborne_with_effort_noise_never_stands():
         assert all(c == 0.0 for c in odo.contacts.values()), i
 
 
+def test_contact_lost_for_longer_than_hold_time_stops_the_integration():
+    """No foot stands: the last velocity is held for hold_time (0.3 s), then the odometry stops and says so (lost_contact)."""
+    odo = LegOdometry(LEGS, LegConfig())
+    walk, air = joints((-0.3, 0.0, 0.0)), joints((0.0, 0.0, -0.5), load=0.2)
+    for i in range(26):
+        s = odo.update(i * 0.02, *walk, LEVEL, ZERO3, ZERO3)
+    assert not odo.lost_contact and s.x == approx(0.3 * 25 * 0.02)
+    x_at_loss, held = s.x, []
+    for i in range(26, 26 + 40):                                    # 0.8 s with nobody standing
+        s = odo.update(i * 0.02, *air, LEVEL, ZERO3, ZERO3)
+        held.append((odo.lost_contact, odo.body_velocity[0], s.x))
+    assert not held[10][0] and held[10][1] == approx(0.3)           # 0.22 s after the loss: still held
+    assert held[-1][0] and held[-1][1] == 0.0                       # 0.8 s: stopped, and flagged
+    assert held[-1][2] == approx(x_at_loss + 0.3 * 0.3, abs=0.3 * 0.02 + 1e-9)    # it moved for hold_time and no more
+    assert held[-1][2] == held[-5][2]
+
+
+def test_standing_again_after_a_lost_contact_starts_from_the_measurement():
+    """After the hold expired the old velocity is forgotten: the first foot on the ground sets the velocity, no ramp from a stale value."""
+    odo = LegOdometry(LEGS, LegConfig())
+    walk, air, slow = joints((-0.3, 0.0, 0.0)), joints((0.0, 0.0, -0.5), load=0.2), joints((-0.1, 0.0, 0.0))
+    for i in range(10):
+        odo.update(i * 0.02, *walk, LEVEL, ZERO3, ZERO3)
+    for i in range(10, 60):
+        odo.update(i * 0.02, *air, LEVEL, ZERO3, ZERO3)
+    assert odo.lost_contact
+    odo.update(60 * 0.02, *slow, LEVEL, ZERO3, ZERO3)
+    assert not odo.lost_contact
+    assert odo.body_velocity[0] == approx(0.1)
+
+
 def test_light_load_everywhere_is_not_standing_even_if_equal():
     """Four calves at 0.4 N.m are each 100% of the heaviest, but below min_load (0.5 N.m): nobody stands."""
     odo = LegOdometry(LEGS, LegConfig())

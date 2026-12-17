@@ -7,4 +7,5 @@
     min_load: 1.5               # N.m, ... and at least this much: above ~5x the effort noise (0.3) and below a walking foot's calf load (p1 1.45); 0.5 let the noise alone make a foot stand in a third of the messages
     velocity_tau: 0.1           # s, first-order low pass on the body velocity
     min_speed: 0.02             # m/s, a (filtered) planar speed below this is treated as standing still
+    hold_time: 0.3             # s, with no foot standing the last velocity is held this long, then the odometry stops integrating (longest gap while walking in the recording: 0.02 s)
     max_gap: 0.5                # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors

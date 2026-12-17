@@ -59,6 +59,8 @@ class LegOdomNode(Node):
             return
         if self.odo.restarts != restarts:
             self.get_logger().warning('the clock went back (simulator restarted?): the leg odometry starts over from the true pose')
+        if self.odo.lost_contact:
+            self.get_logger().warning('no foot has stood for more than hold_time: the leg odometry is not integrating (is the dog lifted, or do the calf efforts read zero?)', throttle_duration_sec=5.0)
         out = Odometry()
         out.header.stamp = stamp
         out.header.frame_id = self.odom_frame

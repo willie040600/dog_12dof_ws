@@ -5,7 +5,7 @@ v_body = -(v_foot + w x p_foot) (body frame; p_foot, v_foot from the forward kin
 stand is read from the joint torque: the calf (the last joint of a leg) of a foot on the ground carries load, one in
 the air does not. (The height and vertical speed of the foot cannot tell them apart: this dog's swing foot clears
 the ground by 0.4 cm; see the README's milestone result.) The velocity is low-passed, turned into the odom frame
-with the IMU's orientation and integrated; a speed below `min_speed` counts as standing still (a zero-velocity update).
+with the IMU's orientation and integrated (with no foot standing the last velocity is held for `hold_time`, then forgotten); a speed below `min_speed` counts as standing still (a zero-velocity update).
 Plain Python plus numpy, no ROS.
 """
 import math
@@ -25,6 +25,7 @@ class LegConfig:
     min_load: float = 1.5               # N.m, ... and at least this much: above ~5x the effort noise (0.3) and below a walking foot's calf load (p1 1.45)
     velocity_tau: float = 0.1           # s, first-order low pass on the body velocity
     min_speed: float = 0.02             # m/s, a (filtered) planar speed below this is treated as standing still
+    hold_time: float = 0.3              # s, with no foot standing the last velocity is held this long, then the odometry stops (lost_contact)
     max_gap: float = 0.5                # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
 
 
@@ -35,9 +36,11 @@ class LegOdometry:
         self.contacts = {name: 0.0 for name in legs}   # weight of each foot in the last update, 0 = not standing
         self.body_velocity = (0.0, 0.0, 0.0)           # body-frame velocity of the last update
         self.restarts = 0                              # how many times the clock jumped back and the odometry started over
+        self.lost_contact = False                      # True when no foot has stood for longer than hold_time: the velocity is unknown, nothing is integrated
         self._t = None
         self._last = None
         self._velocity = None                          # filtered body velocity, None until the first standing foot
+        self._last_stance_t = None                     # message time when a foot last stood
 
     def update(self, t, joint_pos, joint_vel, joint_effort, quat_xyzw, gyro, truth_pose):
         """t: message time (s); joint_pos / joint_vel / joint_effort: dicts by joint name (rad, rad/s, N.m); quat_xyzw, gyro: the IMU (body frame);
@@ -57,7 +60,7 @@ class LegOdometry:
                 return self._last
         roll, pitch, imu_yaw = quat_to_rpy(*quat_xyzw)
         if self._last is None:
-            self._t, self._velocity = t, None
+            self._t, self._velocity, self._last_stance_t, self.lost_contact = t, None, t, False
             self._x, self._y, self._yaw0 = float(truth_pose[0]), float(truth_pose[1]), wrap(truth_pose[2])
             self._imu_yaw0 = imu_yaw
             self.contacts = {name: 0.0 for name in self.legs}
@@ -86,6 +89,11 @@ class LegOdometry:
                 self._velocity = measured
             else:
                 self._velocity = self._velocity + dt / (c.velocity_tau + dt) * (measured - self._velocity)
+            self._last_stance_t = t
+            self.lost_contact = False
+        elif t - self._last_stance_t > c.hold_time:
+            self._velocity = None                       # nobody stood for too long: the old velocity says nothing about now
+            self.lost_contact = True
         velocity = self._velocity if self._velocity is not None else np.zeros(3)
         if math.hypot(velocity[0], velocity[1]) < c.min_speed:
             velocity = np.zeros(3)
