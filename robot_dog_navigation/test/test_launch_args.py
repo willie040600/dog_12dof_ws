@@ -1,6 +1,6 @@
 import pytest
 
-from robot_dog_navigation.launch_args import params_files, resolve_slam
+from robot_dog_navigation.launch_args import drift_seed, params_files, resolve_odom, resolve_slam
 
 
 def test_slam_auto():
@@ -25,3 +25,21 @@ def test_bad_values():
 def test_params_files():
     assert params_files('1', '/s') == ['/s/config/nav2_params.yaml']
     assert params_files('2', '/s') == ['/s/config/nav2_params_dog1.yaml', '/s/config/nav2_params_dog2.yaml']
+
+
+def test_resolve_odom():
+    assert resolve_odom('ideal') is False
+    assert resolve_odom(' Drift ') is True
+    assert resolve_odom('DRIFT') is True
+    for bad in ('real', ''):
+        with pytest.raises(ValueError, match='只能是 ideal 或 drift'):
+            resolve_odom(bad)
+
+
+def test_drift_seed():
+    assert drift_seed('', 1) == 1
+    assert drift_seed('dog2', 1) == 2
+    assert drift_seed('', 7) == 7
+    assert drift_seed('dog2', 7) == 8
+    with pytest.raises(ValueError):
+        drift_seed('dog3', 1)

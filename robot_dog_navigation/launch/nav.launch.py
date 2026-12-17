@@ -2,10 +2,13 @@
 
 Start robot_dog_description/isaac/robot_dog_nav_sim.py first, then
     ros2 launch robot_dog_navigation nav.launch.py [slam:=auto|True|False] [map:=<yaml>] [rviz:=true|false] [dogs:=1|2]
+                                                   [odom:=ideal|drift]
 slam:=True builds the map while navigating; slam:=False localizes with AMCL on `map` (default maps/apartment.yaml);
 auto (default) is True for one dog and False for two.
 dogs:=2 (with the simulator's --dogs 2, spec 2026-12-02): a second Nav2 under /dog2 on the same map, and
 peer_obstacles, so each dog avoids the other. Two dogs only localize: slam:=True is refused.
+odom:=drift (spec 2026-12-17) feeds Nav2 a drifting odometry like a real dog's (settings: config/odom_drift.yaml)
+instead of the simulator's true one; evaluation still reads the true /odom_gt. Default ideal.
 rviz:=true also opens RViz for the first dog (off by default, to save resources).
 """
 import os
@@ -18,7 +21,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from robot_dog_navigation.launch_args import params_files, resolve_slam
+from robot_dog_navigation.launch_args import params_files, resolve_odom, resolve_slam
 
 
 def dogs_and_nav2(context):
@@ -29,13 +32,18 @@ def dogs_and_nav2(context):
         slam = resolve_slam(dogs, LaunchConfiguration('slam').perform(context))
     except ValueError as e:
         raise RuntimeError(str(e)) from None
+    odom = LaunchConfiguration('odom').perform(context)
+    try:
+        resolve_odom(odom)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from None
     map_yaml = LaunchConfiguration('map').perform(context)
     files = params_files(dogs, share)
     first = LaunchConfiguration('params_file').perform(context) if dogs == '1' else files[0]
 
     def bridge(namespace):
         return IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'bridge.launch.py')),
-                                        launch_arguments={'namespace': namespace}.items())
+                                        launch_arguments={'namespace': namespace, 'odom': odom}.items())
 
     def bringup(params, **extra):
         args = {'slam': str(slam), 'map': map_yaml, 'params_file': params, 'use_sim_time': 'true', 'autostart': 'true'}
@@ -59,6 +67,7 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value=os.path.join(share, 'config', 'nav2_params.yaml'),
                               description='Nav2 parameters of a single dog (two dogs use their own files)'),
         DeclareLaunchArgument('rviz', default_value='false'),
+        DeclareLaunchArgument('odom', default_value='ideal', description='ideal: the true odometry; drift: a drifting one'),
         DeclareLaunchArgument('dogs', default_value='1', description='1, or 2 with the simulator started with --dogs 2'),
         OpaqueFunction(function=dogs_and_nav2),
         Node(package='rviz2', executable='rviz2', arguments=['-d', os.path.join(share, 'rviz', 'nav.rviz')],

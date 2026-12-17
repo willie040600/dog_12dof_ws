@@ -24,3 +24,18 @@ def params_files(dogs, share):
     if dogs == '1':
         return [os.path.join(config, 'nav2_params.yaml')]
     return [os.path.join(config, 'nav2_params_dog1.yaml'), os.path.join(config, 'nav2_params_dog2.yaml')]
+
+
+def resolve_odom(odom):
+    """odom 'ideal' | 'drift' (any case) -> True when the odometry should drift (spec 2026-12-17)."""
+    value = odom.strip().lower()
+    if value not in ('ideal', 'drift'):
+        raise ValueError('odom:=%s：只能是 ideal 或 drift' % odom)
+    return value == 'drift'
+
+
+def drift_seed(namespace, base):
+    """The drift's random seed of the dog in `namespace` ('' first dog, 'dog2' second): the second dog drifts differently."""
+    if namespace not in ('', 'dog2'):
+        raise ValueError('namespace:=%s：只能是空字串或 dog2' % namespace)
+    return base + (1 if namespace == 'dog2' else 0)

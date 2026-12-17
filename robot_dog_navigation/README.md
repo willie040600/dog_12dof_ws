@@ -25,6 +25,7 @@ ros2 launch robot_dog_navigation nav.launch.py slam:=False     # AMCL：用 maps
 | `map` | `maps/apartment.yaml` | AMCL 模式的地圖 |
 | `params_file` | `config/nav2_params.yaml` | |
 | `rviz` | `false` | `true`：一起開 RViz |
+| `odom` | `ideal` | `ideal`：導航用模擬器的真實里程計；`drift`：會漂的里程計（見「會漂的里程計」） |
 
 用 `rviz:=true` 開 RViz 後，按工具列的 **Nav2 Goal**，在地圖上點一下並拖出方向，狗就會走過去。
 AMCL 的初始位置設在原點；若 Isaac Sim 不是剛啟動（狗不在原點），先用 **2D Pose Estimate** 指定位置。
@@ -113,7 +114,7 @@ ros2 run robot_dog_navigation send_goal --ns dog2 -2.5 -0.3 180
 | 節點 | 輸入 | 輸出 |
 |---|---|---|
 | robot_state_publisher | `/joint_states`、`robot_dog.urdf.xacro sim_mode:=none` | 腿與感測器 TF |
-| `odom_footprint_node` | `/odom_gt`（Isaac Sim 真值，`odom→base_link`） | `/odom`（`odom→base_footprint`，平面）、TF `odom→base_footprint`、`base_footprint→base_link`（高度、roll、pitch） |
+| `odom_footprint_node` | `/odom_gt`（Isaac Sim 真值，`odom→base_link`） | `/odom`（`odom→base_footprint`，平面）、TF `odom→base_footprint`、`base_footprint→base_link`（高度、roll、pitch）；`odom:=drift` 時平面部分改為會漂的里程計 |
 | `scan_ground_filter_node` | `/scan` + TF `odom→laser_link` | `/scan_filtered`：在 `odom` 中高度 < 0.05 m 的回波設為 `inf` |
 
 TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip、thigh、calf，imu_link，laser_link，camera_link → camera_optical_link}`
@@ -121,6 +122,26 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
 - `base_footprint` 貼地、永遠水平；身體的起伏與傾斜都在 `base_footprint → base_link`，SLAM 與 Nav2 都以 `base_footprint` 為機器人座標。
 - 走路時機身前傾幾度，2D LiDAR 就會在幾公尺外打到地板；`scan_ground_filter` 把這些點去掉，牆和障礙物不論怎麼傾斜都保留。
 - `map → odom` 由 slam_toolbox 或 AMCL 發佈；LiDAR 量程 0.15–15 m。
+
+### 會漂的里程計（`odom:=drift`）
+
+預設的 `/odom` 就是模擬器的真值，不會漂；真狗的腿式里程計會打滑、有比例誤差、朝向還會慢慢漂。
+`nav.launch.py odom:=drift` 把真實的機身速度加上下面的誤差後重新積分，Nav2 看到的 `/odom` 和 TF `odom→base_footprint`
+就會漂；高度、roll、pitch 仍是真值。`/odom_gt` 永遠是真值，`nav_eval`、`agent_eval` 和隊伍任務照舊讀它。
+設定在 `config/odom_drift.yaml`（一個檔，改它就好；`odom_drift_math.py` 的預設值和它一樣，有測試擋著），
+固定亂數種子（第二隻狗加 1），同樣的設定每次漂得一樣。
+
+| 設定 | 預設 | 意思 |
+|---|---|---|
+| `scale_sigma` | 0.03 | `vx`、`vy`、`wz` 各乘上一個 N(1, 0.03) 的係數（截在 ±2σ），每次執行固定 |
+| `velocity_noise` | 0.02 m/s | 每次更新對 `vx`、`vy` 加的白雜訊 |
+| `yaw_rate_noise` | 0.005 rad/s | 每次更新對 `wz` 加的白雜訊 |
+| `yaw_bias_sigma` | 3.0e-4 rad/s | 起始的轉向偏差 N(0, σ)，約每分鐘 1° |
+| `yaw_bias_walk` | 1.0e-5 rad/s/√s | 轉向偏差隨機漫步的速度 |
+| `max_gap` | 0.5 s | 兩則訊息間隔超過這個值（暫停、時鐘跳）就不積分 |
+
+**這些數字是我依一般腿式里程計的經驗抓的，不是量出來的**，要換成真狗的量測值。模擬的 IMU 仍是完美的（沒有雜訊），
+所以朝向比真狗的好；只測了定位模式。
 
 `config/nav2_params.yaml` 由 `config/make_nav2_params.py` 從 Jazzy 的預設參數產生，**改參數請改腳本再重新產生**：
 ```bash
