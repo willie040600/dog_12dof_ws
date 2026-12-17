@@ -27,11 +27,11 @@ def params_files(dogs, share):
 
 
 def resolve_odom(odom):
-    """odom 'ideal' | 'drift' (any case) -> True when the odometry should drift (spec 2026-12-17)."""
+    """odom 'ideal' | 'drift' | 'legs' (any case) -> that name (specs 2026-12-17: drift, leg odometry)."""
     value = odom.strip().lower()
-    if value not in ('ideal', 'drift'):
-        raise ValueError('odom:=%s：只能是 ideal 或 drift' % odom)
-    return value == 'drift'
+    if value not in ('ideal', 'drift', 'legs'):
+        raise ValueError('odom:=%s：只能是 ideal、drift 或 legs' % odom)
+    return value
 
 
 def drift_seed(namespace, base):

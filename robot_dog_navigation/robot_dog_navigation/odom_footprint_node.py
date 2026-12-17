@@ -8,19 +8,18 @@ Ported from the 8-DOF dog (~/robotdog_ws/dog_gait/dog_gait/odom_footprint_node.p
 
 With the parameter drift:=true (nav.launch.py odom:=drift, spec 2026-12-17) the planar part (x, y, yaw and
 the twist) is not the truth but a drifting odometry made from the true body velocity (odom_drift_math.py);
-the height, roll and pitch stay true. /odom_gt is never touched, so evaluation still sees the truth.
+with legs:=true (odom:=legs) it is the leg odometry of leg_odom_node (/legs_odom). The height, roll and pitch
+stay true. /odom_gt is never touched, so evaluation still sees the truth.
 """
-import dataclasses
-
 import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
-from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from tf2_ros import TransformBroadcaster
 
-from robot_dog_navigation.footprint_math import rpy_to_quat, split_footprint
+from robot_dog_navigation.dataclass_params import declare_dataclass
+from robot_dog_navigation.footprint_math import quat_to_rpy, rpy_to_quat, split_footprint
 from robot_dog_navigation.odom_drift_math import DriftConfig, DriftIntegrator
 
 
@@ -40,17 +39,21 @@ class OdomFootprintNode(Node):
         self.odom_frame = self.declare_parameter('odom_frame', 'odom').value
         self.footprint_frame = self.declare_parameter('footprint_frame', 'base_footprint').value
         self.base_frame = self.declare_parameter('base_frame', 'base_link').value
-        self.drift = self.make_drift() if self.declare_parameter('drift', False).value else None
+        drift = self.declare_parameter('drift', False).value
+        self.legs = self.declare_parameter('legs', False).value
+        if drift and self.legs:
+            raise ValueError('drift and legs are two different odometries: choose one')
+        self.drift = self.make_drift() if drift else None
+        self.latest_gt = None
         self.tf = TransformBroadcaster(self)
         self.pub = self.create_publisher(Odometry, 'odom', 10)
-        self.create_subscription(Odometry, 'odom_gt', self.on_odom, 10)
+        self.create_subscription(Odometry, 'odom_gt', self.on_gt, 10)
+        if self.legs:
+            self.create_subscription(Odometry, 'legs_odom', self.on_legs, 10)
 
     def make_drift(self):
         """The DriftIntegrator, its settings from the node parameters (odom_drift.yaml); a whole number is fine for a float setting."""
-        free = ParameterDescriptor(dynamic_typing=True)
-        config = DriftConfig(**{
-            f.name: type(f.default)(self.declare_parameter(f.name, f.default, free).value)
-            for f in dataclasses.fields(DriftConfig)})
+        config = declare_dataclass(self, DriftConfig)
         drift = DriftIntegrator(config)
         self.get_logger().info(
             'odometry drifts: seed %d, scale x %.4f y %.4f yaw %.4f, starting yaw bias %.2e rad/s'
@@ -68,6 +71,26 @@ class OdomFootprintNode(Node):
             x, y, yaw, vx, vy, wz = self.drift.update(stamp.sec + stamp.nanosec * 1e-9, x, y, yaw, vx, vy, wz)
             if self.drift.restarts != restarts:
                 self.get_logger().warning('the clock went back (simulator restarted?): the drifting odometry starts over from the true pose')
+        self.publish(stamp, (x, y, yaw), (z, roll, pitch), (vx, vy, wz), msg.pose.covariance, msg.twist.covariance)
+
+    def on_gt(self, msg):
+        self.latest_gt = msg
+        if not self.legs:
+            self.on_odom(msg)
+
+    def on_legs(self, msg):
+        """The planar pose and twist of the leg odometry; height, roll, pitch and covariances from the latest true odom_gt."""
+        gt = self.latest_gt
+        if gt is None:
+            return
+        p, o = gt.pose.pose.position, gt.pose.pose.orientation
+        _, (z, roll, pitch) = split_footprint((p.x, p.y, p.z), (o.x, o.y, o.z, o.w))
+        q, twist = msg.pose.pose.orientation, msg.twist.twist
+        self.publish(msg.header.stamp, (msg.pose.pose.position.x, msg.pose.pose.position.y, quat_to_rpy(q.x, q.y, q.z, q.w)[2]),
+                     (z, roll, pitch), (twist.linear.x, twist.linear.y, twist.angular.z), gt.pose.covariance, gt.twist.covariance)
+
+    def publish(self, stamp, planar, tilt, twist, pose_covariance, twist_covariance):
+        (x, y, yaw), (z, roll, pitch), (vx, vy, wz) = planar, tilt, twist
         q_yaw = rpy_to_quat(0.0, 0.0, yaw)
         self.tf.sendTransform([
             _transform(stamp, self.odom_frame, self.footprint_frame, (x, y, 0.0), q_yaw),
@@ -80,11 +103,11 @@ class OdomFootprintNode(Node):
         out.pose.pose.position.x, out.pose.pose.position.y = x, y
         out.pose.pose.orientation.x, out.pose.pose.orientation.y = q_yaw[0], q_yaw[1]
         out.pose.pose.orientation.z, out.pose.pose.orientation.w = q_yaw[2], q_yaw[3]
-        out.pose.covariance = msg.pose.covariance
+        out.pose.covariance = pose_covariance
         out.twist.twist.linear.x = vx
         out.twist.twist.linear.y = vy
         out.twist.twist.angular.z = wz
-        out.twist.covariance = msg.twist.covariance
+        out.twist.covariance = twist_covariance
         self.pub.publish(out)
 
 

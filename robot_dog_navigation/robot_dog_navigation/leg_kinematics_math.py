@@ -41,7 +41,8 @@ class LegChain:
     def from_urdf(cls, urdf_xml, foot_link, base_link='base_link'):
         by_child = {}
         for joint in ET.fromstring(urdf_xml).iter('joint'):
-            by_child[joint.find('child').get('link')] = joint
+            if joint.find('child') is not None:      # the <joint> elements inside <ros2_control> have no parent or child
+                by_child[joint.find('child').get('link')] = joint
         chain, link = [], foot_link
         while link != base_link:
             if link not in by_child:

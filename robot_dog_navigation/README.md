@@ -25,7 +25,7 @@ ros2 launch robot_dog_navigation nav.launch.py slam:=False     # AMCL：用 maps
 | `map` | `maps/apartment.yaml` | AMCL 模式的地圖 |
 | `params_file` | `config/nav2_params.yaml` | |
 | `rviz` | `false` | `true`：一起開 RViz |
-| `odom` | `ideal` | `ideal`：導航用模擬器的真實里程計；`drift`：會漂的里程計（見「會漂的里程計」） |
+| `odom` | `ideal` | `ideal`：導航用模擬器的真實里程計；`drift`：會漂的里程計（見「會漂的里程計」）；`legs`：腿式里程計（見「腿式里程計」） |
 
 用 `rviz:=true` 開 RViz 後，按工具列的 **Nav2 Goal**，在地圖上點一下並拖出方向，狗就會走過去。
 AMCL 的初始位置設在原點；若 Isaac Sim 不是剛啟動（狗不在原點），先用 **2D Pose Estimate** 指定位置。
@@ -115,6 +115,8 @@ ros2 run robot_dog_navigation send_goal --ns dog2 -2.5 -0.3 180
 |---|---|---|
 | robot_state_publisher | `/joint_states`、`robot_dog.urdf.xacro sim_mode:=none` | 腿與感測器 TF |
 | `odom_footprint_node` | `/odom_gt`（Isaac Sim 真值，`odom→base_link`） | `/odom`（`odom→base_footprint`，平面）、TF `odom→base_footprint`、`base_footprint→base_link`（高度、roll、pitch）；`odom:=drift` 時平面部分改為會漂的里程計 |
+| `sensor_noise_node`（`odom:=legs`） | `/imu`、`/joint_states` | `/imu_noisy`、`/joint_states_noisy`（加了雜訊；只有腿式里程計讀它們） |
+| `leg_odom_node`（`odom:=legs`） | `/joint_states_noisy`、`/imu_noisy`、第一則 `/odom_gt`（只當起點） | `/legs_odom`（`odom→base_footprint`，平面）、`/legs/base_lin_vel`（機身座標系的速度，目前沒人訂閱） |
 | `scan_ground_filter_node` | `/scan` + TF `odom→laser_link` | `/scan_filtered`：在 `odom` 中高度 < 0.05 m 的回波設為 `inf` |
 
 TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip、thigh、calf，imu_link，laser_link，camera_link → camera_optical_link}`
@@ -163,6 +165,34 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
   兩隻的 `/odom` 都在漂而且漂得不一樣（第一隻走 12.3 m 最大差 0.32 m，第二隻走 5.3 m 最大差 0.21 m）。
 - 限制：只測定位模式（AMCL），不測 SLAM；模擬的 IMU 仍是完美的；每格只跑一次（α0.2 兩次），這是看有沒有明顯差距，不是統計。
   誤差模型的數字是預設值，換成真狗的量測值後結果可能不同。
+
+### 腿式里程計（`odom:=legs`）
+
+`odom:=drift` 的誤差是我們假設的；`odom:=legs` 讓誤差由實際的運動學、步態和感測器雜訊產生：
+`/odom` 和 TF `odom→base_footprint` 的平面部分（x、y、yaw 和平面速度）改由 `leg_odom_node` 從關節和 IMU 算出來，
+高度、roll、pitch 仍是真值，`/odom_gt` 永遠是真值。只給 Nav2 用，行走策略仍在模擬裡吃真值的 `base_lin_vel`。
+
+做法（`leg_odometry_math.py`，純 Python，有單元測試）：
+1. 用 URDF 的關節鏈（`leg_kinematics_math.py`）算每隻腳相對機身的位置 `p` 和速度 `v = J q̇`。
+2. 把腳轉到水平面（用 IMU 的 roll、pitch）：比最低的腳高不到 `stance_height`、而且上下速度小於 `stance_speed` 的腳算著地，權重隨高度線性遞減。
+   不靠馬達力矩（真狗的馬達不一定回報）。
+3. 著地的腳不動 ⇒ 機身速度 = −(v + ω × p)（ω 是陀螺儀），對著地腳加權平均後做一階低通；沒有腳著地時維持上一個值。
+4. 航向取 IMU 的 yaw，把機身速度轉到 odom 座標系，積分成 x、y。起點取第一則 `/odom_gt`（真狗上是 AMCL 的初始位姿）。
+
+模擬的 IMU 和關節都是完美的，所以 `sensor_noise_node` 先給它們加雜訊（`config/sensor_noise.yaml`；種子固定，第二隻狗加 1）。
+**這些數字都是我的猜測，不是量出來的**，要換成真 IMU 和真馬達編碼器的規格：
+
+| 設定 | 預設 | 意思 |
+|---|---|---|
+| `gyro_noise` | 0.005 rad/s | 每個陀螺儀軸的白雜訊 |
+| `gyro_bias_sigma` / `gyro_bias_walk` | 3.0e-4 rad/s / 1.0e-5 rad/s/√s | z 軸偏差的起始值和隨機漫步；航向就是這個偏差的積分（沒有磁力計的 IMU 會這樣漂） |
+| `tilt_noise` | 0.005 rad | roll、pitch 的白雜訊（約 0.3°） |
+| `joint_position_noise` / `joint_velocity_noise` | 0.002 rad / 0.05 rad/s | 每個關節的位置、速度 |
+
+腿式里程計自己的設定在 `config/leg_odometry.yaml`：`stance_height` 0.02 m、`stance_speed` 0.2 m/s、`velocity_tau` 0.1 s、`max_gap` 0.5 s（先用預設，之後用模擬器的量測調）。
+
+限制：只假設平地、點足、沒有加速度計融合（IMU 只用方向和角速度）；只測定位模式。
+`ros2 launch robot_dog_navigation leg_odom.launch.py` 可以單獨啟動這兩個節點，導航仍用真實的里程計，只用來把估計和真值比對。
 
 `config/nav2_params.yaml` 由 `config/make_nav2_params.py` 從 Jazzy 的預設參數產生，**改參數請改腳本再重新產生**：
 ```bash

@@ -28,11 +28,11 @@ def test_params_files():
 
 
 def test_resolve_odom():
-    assert resolve_odom('ideal') is False
-    assert resolve_odom(' Drift ') is True
-    assert resolve_odom('DRIFT') is True
+    assert resolve_odom('ideal') == 'ideal'
+    assert resolve_odom(' Drift ') == 'drift'
+    assert resolve_odom('LEGS') == 'legs'
     for bad in ('real', ''):
-        with pytest.raises(ValueError, match='只能是 ideal 或 drift'):
+        with pytest.raises(ValueError, match='只能是 ideal、drift 或 legs'):
             resolve_odom(bad)
 
 

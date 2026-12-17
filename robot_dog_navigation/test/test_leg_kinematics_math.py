@@ -61,3 +61,11 @@ def test_jacobian_matches_finite_differences():
 def test_unknown_foot_raises():
     with pytest.raises(ValueError):
         LegChain.from_urdf(CORE, 'XX_foot')
+
+
+def test_ros2_control_joints_are_not_links():
+    """The processed robot_dog.urdf.xacro also has <joint name=...> elements inside <ros2_control>, with no parent or child."""
+    assert CORE.count('</robot>') == 1
+    urdf = CORE.replace('</robot>', '<ros2_control name="x" type="system"><joint name="FL_hip_joint">'
+                                    '<command_interface name="position"/></joint></ros2_control></robot>')
+    assert load_legs(urdf)['FL'].joint_names == ('FL_hip_joint', 'FL_thigh_joint', 'FL_calf_joint')
