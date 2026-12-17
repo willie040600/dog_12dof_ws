@@ -8,6 +8,7 @@ from pytest import approx
 from robot_dog_navigation.footprint_math import rpy_to_quat
 from robot_dog_navigation.leg_kinematics_math import load_legs
 from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry
+from robot_dog_navigation.sensor_noise_math import NoiseConfig, SensorNoise
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, '..', '..', 'robot_dog_description', 'urdf', 'robot_dog_core.xacro')) as f:
@@ -91,6 +92,19 @@ def test_all_feet_off_the_ground_holds_the_velocity():
         assert tuple(odo.body_velocity) == approx((0.3, 0.0, 0.0), abs=1e-9)
         assert math.isfinite(s.x) and math.isfinite(s.y)
     assert s.x == approx(0.3 * 20 * 0.02, abs=1e-9)
+
+
+def test_airborne_with_effort_noise_never_stands():
+    """All four calves carry nothing; only the effort noise of the sensor (0.3 N.m, the default) is read. 5000 messages: nobody stands."""
+    sn = SensorNoise(NoiseConfig(seed=7))
+    odo = LegOdometry(LEGS, LegConfig())
+    pos, vel, eff = joints((0.0, 0.0, -0.5), load=0.0)
+    for i in range(5000):
+        noisy = dict(zip(eff, sn.efforts(list(eff.values()))))
+        for leg in LEGS.values():
+            noisy[leg.joint_names[-1]] = sn.efforts([0.0])[0]            # the calf: no load, just noise
+        odo.update(i * 0.02, pos, vel, noisy, LEVEL, ZERO3, ZERO3)
+        assert all(c == 0.0 for c in odo.contacts.values()), i
 
 
 def test_light_load_everywhere_is_not_standing_even_if_equal():

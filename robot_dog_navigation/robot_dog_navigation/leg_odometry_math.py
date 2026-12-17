@@ -22,7 +22,7 @@ from robot_dog_navigation.odom_drift_math import Sample, wrap
 class LegConfig:
     """Defaults match config/leg_odometry.yaml (a test keeps them equal); they are first guesses tuned on one simulator recording."""
     stance_load_fraction: float = 0.5   # a foot stands when its calf load is at least this share of the heaviest of the four
-    min_load: float = 0.5               # N.m, ... and at least this much (nobody stands when no calf carries anything)
+    min_load: float = 1.5               # N.m, ... and at least this much: above ~5x the effort noise (0.3) and below a walking foot's calf load (p1 1.45)
     velocity_tau: float = 0.1           # s, first-order low pass on the body velocity
     min_speed: float = 0.02             # m/s, a (filtered) planar speed below this is treated as standing still
     max_gap: float = 0.5                # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
