@@ -37,6 +37,8 @@ class SensorNoiseNode(Node):
         out = copy.deepcopy(msg)
         if len(msg.position) == len(msg.velocity):
             out.position, out.velocity = self.noise.joints(msg.position, msg.velocity)
+        if len(msg.effort) == len(msg.name):
+            out.effort = self.noise.efforts(msg.effort)
         self.joint_pub.publish(out)
 
 

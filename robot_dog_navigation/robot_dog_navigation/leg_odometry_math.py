@@ -1,9 +1,12 @@
 """Leg odometry: the body's velocity from the feet that stand on the ground, the heading from the IMU (spec 2026-12-17).
 
 A foot on the ground does not move, so the body moves the opposite way the foot moves relative to the body:
-v_body = -(v_foot + w x p_foot) (body frame; p_foot, v_foot from the forward kinematics, w the gyro). The standing feet
-are the ones within `stance_height` of the lowest foot that are not moving up or down. The velocity is turned into
-the odom frame with the IMU's orientation and integrated. Plain Python plus numpy, no ROS.
+v_body = -(v_foot + w x p_foot) (body frame; p_foot, v_foot from the forward kinematics, w the gyro). Which feet
+stand is read from the joint torque: the calf (the last joint of a leg) of a foot on the ground carries load, one in
+the air does not. (The height and vertical speed of the foot cannot tell them apart: this dog's swing foot clears
+the ground by 0.4 cm; see the README's milestone result.) The velocity is low-passed, turned into the odom frame
+with the IMU's orientation and integrated; a speed below `min_speed` counts as standing still (a zero-velocity update).
+Plain Python plus numpy, no ROS.
 """
 import math
 from dataclasses import dataclass
@@ -17,11 +20,12 @@ from robot_dog_navigation.odom_drift_math import Sample, wrap
 
 @dataclass(frozen=True)
 class LegConfig:
-    """Defaults match config/leg_odometry.yaml (a test keeps them equal); they are first guesses to tune against the simulator."""
-    stance_height: float = 0.02   # m, a foot at most this far above the lowest foot can be standing (its weight falls to 0 there)
-    stance_speed: float = 0.2     # m/s, and its up-down speed in the horizontal frame must be below this
-    velocity_tau: float = 0.1     # s, first-order low pass on the body velocity
-    max_gap: float = 0.5          # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
+    """Defaults match config/leg_odometry.yaml (a test keeps them equal); they are first guesses tuned on one simulator recording."""
+    stance_load_fraction: float = 0.5   # a foot stands when its calf load is at least this share of the heaviest of the four
+    min_load: float = 0.5               # N.m, ... and at least this much (nobody stands when no calf carries anything)
+    velocity_tau: float = 0.1           # s, first-order low pass on the body velocity
+    min_speed: float = 0.02             # m/s, a (filtered) planar speed below this is treated as standing still
+    max_gap: float = 0.5                # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
 
 
 class LegOdometry:
@@ -35,13 +39,13 @@ class LegOdometry:
         self._last = None
         self._velocity = None                          # filtered body velocity, None until the first standing foot
 
-    def update(self, t, joint_pos, joint_vel, quat_xyzw, gyro, truth_pose):
-        """t: message time (s); joint_pos / joint_vel: dicts by joint name; quat_xyzw, gyro: the IMU (body frame);
+    def update(self, t, joint_pos, joint_vel, joint_effort, quat_xyzw, gyro, truth_pose):
+        """t: message time (s); joint_pos / joint_vel / joint_effort: dicts by joint name (rad, rad/s, N.m); quat_xyzw, gyro: the IMU (body frame);
         truth_pose: (x, y, yaw) the odometry starts from, used only on the first call and after a clock restart.
 
         A message with the same stamp, or a little out of order (up to max_gap back), is ignored. A clock that went
         back by more than max_gap means the simulator restarted: start over from truth_pose. Raises KeyError when a
-        leg's joint is missing from joint_pos / joint_vel.
+        leg's joint (or its calf's effort) is missing.
         """
         c = self.config
         if self._last is not None:
@@ -66,18 +70,15 @@ class LegOdometry:
         yaw = wrap(self._yaw0 + wrap(imu_yaw - self._imu_yaw0))
         rotation = rotation_rpy(roll, pitch, yaw)
         w = np.asarray(gyro, float)
-        heights, rates, speeds = {}, {}, {}
+        loads, rates = {}, {}
         for name, leg in self.legs.items():
             q = [joint_pos[j] for j in leg.joint_names]
             qd = [joint_vel[j] for j in leg.joint_names]
             p, jac = leg.foot(q)
-            u = jac @ np.asarray(qd, float) + np.cross(w, p)   # the foot's velocity seen from a body that stands still
-            rates[name] = u
-            heights[name] = (rotation @ p)[2]
-            speeds[name] = (rotation @ u)[2]
-        lowest = min(heights.values())
-        weights = {name: 0.0 if abs(speeds[name]) >= c.stance_speed
-                   else max(0.0, 1.0 - (heights[name] - lowest) / c.stance_height) for name in self.legs}
+            rates[name] = jac @ np.asarray(qd, float) + np.cross(w, p)   # the foot's velocity seen from a body that stands still
+            loads[name] = abs(joint_effort[leg.joint_names[-1]])
+        needed = max(c.min_load, c.stance_load_fraction * max(loads.values()))
+        weights = {name: 1.0 if loads[name] >= needed else 0.0 for name in self.legs}
         total = sum(weights.values())
         if total > 0.0:
             measured = -sum(weights[name] * rates[name] for name in self.legs) / total
@@ -86,6 +87,8 @@ class LegOdometry:
             else:
                 self._velocity = self._velocity + dt / (c.velocity_tau + dt) * (measured - self._velocity)
         velocity = self._velocity if self._velocity is not None else np.zeros(3)
+        if math.hypot(velocity[0], velocity[1]) < c.min_speed:
+            velocity = np.zeros(3)
         world = rotation @ velocity
         self._x += float(world[0]) * dt
         self._y += float(world[1]) * dt

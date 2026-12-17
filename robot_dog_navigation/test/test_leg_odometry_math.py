@@ -12,35 +12,36 @@ from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, '..', '..', 'robot_dog_description', 'urdf', 'robot_dog_core.xacro')) as f:
     LEGS = load_legs(f.read())
-STAND = (0.0, 0.7, -1.4)          # the same angles on every leg: all four feet at the same height
-LIFT = (0.0, 1.2, -2.0)           # a foot held well above the others
+STAND = (0.0, 0.7, -1.4)          # the same angles on every leg
 ZERO3 = (0.0, 0.0, 0.0)
 LEVEL = rpy_to_quat(0.0, 0.0, 0.0)
+LOAD = 4.0                        # N.m on the calf of a standing foot
+LIGHT = 0.1                       # N.m on the calf of a foot that is swinging
 
 
-def joints(u, w=ZERO3, lift=()):
-    """Joint positions and rates (dicts by joint name). Every stance leg's rates make its foot move as the
-    kinematics of a body standing still would see it: v + w x p = u  (u = -V for a body moving with V)."""
-    pos, vel = {}, {}
+def joints(u, w=ZERO3, swing=(), load=LOAD):
+    """Joint positions, rates and efforts (dicts by joint name). Every standing leg's rates make its foot move as the
+    kinematics of a body standing still would see it: v + w x p = u  (u = -V for a body moving with V).
+    A swing leg has junk rates, a light calf and heavy hip and thigh efforts (only the calf says anything about the ground)."""
+    pos, vel, eff = {}, {}, {}
     for name, leg in LEGS.items():
-        if name in lift:
-            q, qd = LIFT, (5.0, -4.0, 3.0)      # junk rates: this leg must not be believed
-        else:
-            q = STAND
-            p, jac = leg.foot(q)
-            qd = np.linalg.solve(jac, np.asarray(u, float) - np.cross(w, p))
-        for joint, a, b in zip(leg.joint_names, q, qd):
+        p, jac = leg.foot(STAND)
+        swinging = name in swing
+        qd = (5.0, -4.0, 3.0) if swinging else np.linalg.solve(jac, np.asarray(u, float) - np.cross(w, p))
+        for joint, a, b in zip(leg.joint_names, STAND, qd):
             pos[joint], vel[joint] = float(a), float(b)
-    return pos, vel
+            eff[joint] = 6.0
+        eff[leg.joint_names[-1]] = LIGHT if swinging else load
+    return pos, vel, eff
 
 
-def run(V=ZERO3, w=ZERO3, steps=100, dt=0.02, anchor=(0.0, 0.0, 0.0), imu_yaw0=0.0, lift=()):
-    odo = LegOdometry(LEGS, LegConfig())
-    pos, vel = joints(-np.asarray(V, float), w, lift)
-    sample = odo.update(0.0, pos, vel, rpy_to_quat(0.0, 0.0, imu_yaw0), w, anchor)
+def run(V=ZERO3, w=ZERO3, steps=100, dt=0.02, anchor=(0.0, 0.0, 0.0), imu_yaw0=0.0, swing=(), config=None):
+    odo = LegOdometry(LEGS, config or LegConfig())
+    walk = joints(-np.asarray(V, float), w, swing)
+    sample = odo.update(0.0, *walk, rpy_to_quat(0.0, 0.0, imu_yaw0), w, anchor)
     for i in range(1, steps + 1):
         t = i * dt
-        sample = odo.update(t, pos, vel, rpy_to_quat(0.0, 0.0, imu_yaw0 + w[2] * t), w, anchor)
+        sample = odo.update(t, *walk, rpy_to_quat(0.0, 0.0, imu_yaw0 + w[2] * t), w, anchor)
     return sample, odo
 
 
@@ -60,20 +61,29 @@ def test_turning_walk_follows_the_arc():
 
 
 def test_swing_leg_is_ignored():
-    for name in ('FL', 'RR'):
-        assert LEGS[name].foot(LIFT)[0][2] - LEGS[name].foot(STAND)[0][2] > 0.05      # the premise: the lifted foot is high
-    s, odo = run(V=(0.3, 0.0, 0.0), lift=('FL',))
-    assert s.x == approx(0.6, abs=1e-9)
-    assert odo.contacts['FL'] == 0.0
-    assert all(odo.contacts[n] == approx(1.0) for n in ('FR', 'RL', 'RR'))
+    """A leg whose calf carries a light load is in the air, whatever its hip and thigh read and however its joints move."""
+    for swing in (('FL',), ('FL', 'RR')):
+        s, odo = run(V=(0.3, 0.0, 0.0), swing=swing)
+        assert s.x == approx(0.6, abs=1e-9)
+        for name in LEGS:
+            assert odo.contacts[name] == (0.0 if name in swing else 1.0)
+
+
+def test_a_foot_counts_by_its_share_of_the_largest_load():
+    """With the default fraction 0.5: a calf at half the heaviest load or more stands, less does not."""
+    odo = LegOdometry(LEGS, LegConfig())
+    pos, vel, eff = joints((-0.3, 0.0, 0.0))
+    eff['FL_calf_joint'], eff['FR_calf_joint'], eff['RL_calf_joint'], eff['RR_calf_joint'] = 8.0, 4.0, 3.9, 1.0
+    odo.update(0.0, pos, vel, eff, LEVEL, ZERO3, ZERO3)
+    odo.update(0.02, pos, vel, eff, LEVEL, ZERO3, ZERO3)
+    assert odo.contacts == {'FL': 1.0, 'FR': 1.0, 'RL': 0.0, 'RR': 0.0}
 
 
 def test_all_feet_off_the_ground_holds_the_velocity():
     odo = LegOdometry(LEGS, LegConfig())
     walk = joints((-0.3, 0.0, 0.0))
-    air = joints((0.0, 0.0, -0.5))                       # every foot moving up and down at 0.5 m/s: nobody is standing
-    odo.update(0.0, *walk, LEVEL, ZERO3, ZERO3)
-    for i in range(1, 11):
+    air = joints((0.0, 0.0, -0.5), load=0.2)             # every calf below min_load: nobody stands (and the joints move 0.5 m/s)
+    for i in range(11):
         odo.update(i * 0.02, *walk, LEVEL, ZERO3, ZERO3)
     for i in range(11, 21):
         s = odo.update(i * 0.02, *air, LEVEL, ZERO3, ZERO3)
@@ -83,9 +93,30 @@ def test_all_feet_off_the_ground_holds_the_velocity():
     assert s.x == approx(0.3 * 20 * 0.02, abs=1e-9)
 
 
+def test_light_load_everywhere_is_not_standing_even_if_equal():
+    """Four calves at 0.4 N.m are each 100% of the heaviest, but below min_load (0.5 N.m): nobody stands."""
+    odo = LegOdometry(LEGS, LegConfig())
+    pos, vel, eff = joints((-0.3, 0.0, 0.0), load=0.4)
+    for i in range(5):
+        odo.update(i * 0.02, pos, vel, eff, LEVEL, ZERO3, ZERO3)
+    assert all(c == 0.0 for c in odo.contacts.values())
+    assert odo.body_velocity == (0.0, 0.0, 0.0)
+
+
 def test_standing_still():
     s, _ = run(steps=1000)
     assert (s.x, s.y) == approx((0.0, 0.0), abs=1e-12)
+
+
+def test_speeds_below_min_speed_are_not_integrated():
+    """The zero-velocity update: a body velocity under min_speed (0.02 m/s) is bias and noise, not walking."""
+    s, odo = run(V=(0.01, 0.0, 0.0), steps=500)
+    assert (s.x, s.y) == approx((0.0, 0.0), abs=1e-12)
+    assert odo.body_velocity == (0.0, 0.0, 0.0)
+    assert (s.vx, s.vy) == (0.0, 0.0)
+    s, odo = run(V=(0.03, 0.0, 0.0), steps=500)
+    assert s.x == approx(0.03 * 500 * 0.02, abs=1e-9)
+    assert odo.body_velocity[0] == approx(0.03)
 
 
 def test_second_dog_starts_from_its_own_pose():
@@ -101,18 +132,21 @@ def test_yaw_is_wrapped():
 
 
 def test_missing_joint_raises_key_error():
-    pos, vel = joints((-0.3, 0.0, 0.0))
+    pos, vel, eff = joints((-0.3, 0.0, 0.0))
     odo = LegOdometry(LEGS, LegConfig())
-    odo.update(0.0, pos, vel, LEVEL, ZERO3, ZERO3)
+    odo.update(0.0, pos, vel, eff, LEVEL, ZERO3, ZERO3)
     broken = {k: v for k, v in pos.items() if k != 'FL_calf_joint'}
     with pytest.raises(KeyError):
-        odo.update(0.02, broken, vel, LEVEL, ZERO3, ZERO3)
-    shuffled = LegOdometry(LEGS, LegConfig())
-    shuffled.update(0.0, dict(reversed(list(pos.items()))), dict(reversed(list(vel.items()))), LEVEL, ZERO3, ZERO3)
-    straight = LegOdometry(LEGS, LegConfig())
-    straight.update(0.0, pos, vel, LEVEL, ZERO3, ZERO3)
-    a = shuffled.update(0.02, dict(reversed(list(pos.items()))), dict(reversed(list(vel.items()))), LEVEL, ZERO3, ZERO3)
-    b = straight.update(0.02, pos, vel, LEVEL, ZERO3, ZERO3)
+        odo.update(0.02, broken, vel, eff, LEVEL, ZERO3, ZERO3)
+    with pytest.raises(KeyError):                                   # the effort of a calf missing: also an error, not a guess
+        odo.update(0.02, pos, vel, {k: v for k, v in eff.items() if k != 'RR_calf_joint'}, LEVEL, ZERO3, ZERO3)
+    def reversed_dict(d):
+        return dict(reversed(list(d.items())))
+    shuffled, straight = LegOdometry(LEGS, LegConfig()), LegOdometry(LEGS, LegConfig())
+    shuffled.update(0.0, reversed_dict(pos), reversed_dict(vel), reversed_dict(eff), LEVEL, ZERO3, ZERO3)
+    straight.update(0.0, pos, vel, eff, LEVEL, ZERO3, ZERO3)
+    a = shuffled.update(0.02, reversed_dict(pos), reversed_dict(vel), reversed_dict(eff), LEVEL, ZERO3, ZERO3)
+    b = straight.update(0.02, pos, vel, eff, LEVEL, ZERO3, ZERO3)
     assert a == b
 
 

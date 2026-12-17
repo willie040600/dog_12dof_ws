@@ -7,7 +7,7 @@ from robot_dog_navigation.footprint_math import quat_to_rpy, rpy_to_quat
 from robot_dog_navigation.odom_drift_math import wrap
 from robot_dog_navigation.sensor_noise_math import NoiseConfig, SensorNoise
 
-OFF = dict(gyro_noise=0, gyro_bias_walk=0, tilt_noise=0, joint_position_noise=0, joint_velocity_noise=0)
+OFF = dict(gyro_noise=0, gyro_bias_walk=0, tilt_noise=0, joint_position_noise=0, joint_velocity_noise=0, joint_effort_noise=0)
 ZERO = NoiseConfig(gyro_bias_sigma=0, **OFF)
 BIAS_ONLY = NoiseConfig(**OFF)                      # only the starting gyro bias (default sigma)
 LEVEL = rpy_to_quat(0.0, 0.0, 0.0)
@@ -21,6 +21,7 @@ def test_zero_noise_is_the_identity():
         assert quat_to_rpy(*out_q) == approx(quat_to_rpy(*q), abs=1e-12)
         assert out_g == (0.1, -0.2, 0.3)
     assert sn.joints([0.1, 0.2], [1.0, -1.0]) == ([0.1, 0.2], [1.0, -1.0])
+    assert sn.efforts([0.5, -3.0]) == [0.5, -3.0]
 
 
 def test_same_seed_same_noise():
@@ -96,3 +97,21 @@ def test_joint_noise():
         velocities.append(v[0])
     assert statistics.pstdev(positions) == approx(0.002, rel=0.15)
     assert statistics.pstdev(velocities) == approx(0.05, rel=0.15)
+
+
+def test_effort_noise():
+    sn = SensorNoise(NoiseConfig(gyro_bias_sigma=0, **{**OFF, 'joint_effort_noise': 0.3}))
+    efforts = [sn.efforts([2.0])[0] for _ in range(2000)]
+    assert statistics.mean(efforts) == approx(2.0, abs=0.03)
+    assert statistics.pstdev(efforts) == approx(0.3, rel=0.15)
+
+
+def test_effort_noise_does_not_change_position_and_velocity_noise():
+    """The same seed gives the same position and velocity noise whether or not efforts are read between messages (separate stream)."""
+    a, b = SensorNoise(NoiseConfig(gyro_bias_sigma=0)), SensorNoise(NoiseConfig(gyro_bias_sigma=0))
+    out_a = [a.joints([0.0, 1.0], [0.0, 1.0]) for _ in range(5)]
+    out_b = []
+    for _ in range(5):
+        out_b.append(b.joints([0.0, 1.0], [0.0, 1.0]))
+        b.efforts([1.0, 2.0])
+    assert out_a == out_b

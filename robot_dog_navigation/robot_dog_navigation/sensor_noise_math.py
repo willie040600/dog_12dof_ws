@@ -22,6 +22,7 @@ class NoiseConfig:
     tilt_noise: float = 0.005           # rad, white noise on the reported roll and pitch
     joint_position_noise: float = 0.002  # rad
     joint_velocity_noise: float = 0.05   # rad/s
+    joint_effort_noise: float = 0.3      # N.m, on every joint effort (torque); a guess like the rest
     max_gap: float = 0.5                # s, a longer pause between IMU messages is not integrated
 
 
@@ -29,6 +30,7 @@ class SensorNoise:
     def __init__(self, config):
         self.config = config
         self._rng = random.Random(config.seed)
+        self._effort_rng = random.Random(config.seed + 1000)       # its own stream: reading efforts does not change the other noise
         self.bias = self._rng.gauss(0.0, config.gyro_bias_sigma)   # z gyro bias, rad/s
         self.yaw_error = 0.0                                       # rad, the reported yaw minus the true yaw
         self._t = None
@@ -64,3 +66,7 @@ class SensorNoise:
         c, rng = self.config, self._rng
         return ([p + rng.gauss(0.0, c.joint_position_noise) for p in positions],
                 [v + rng.gauss(0.0, c.joint_velocity_noise) for v in velocities])
+
+    def efforts(self, efforts):
+        """The joint efforts (N.m) with noise; a separate call and random stream from joints()."""
+        return [e + self._effort_rng.gauss(0.0, self.config.joint_effort_noise) for e in efforts]

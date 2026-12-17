@@ -11,4 +11,5 @@
     tilt_noise: 0.005                # rad, white noise on the reported roll and pitch (about 0.3 degrees)
     joint_position_noise: 0.002      # rad, on every joint position
     joint_velocity_noise: 0.05       # rad/s, on every joint velocity
+    joint_effort_noise: 0.3          # N.m, on every joint effort (torque); the contact judgement of the leg odometry reads it
     max_gap: 0.5                     # s, a longer pause between IMU messages is not integrated

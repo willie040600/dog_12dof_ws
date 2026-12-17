@@ -1,9 +1,10 @@
-# Settings of the leg odometry (spec 2026-12-17): which feet count as standing and how smooth the body velocity is.
-# First guesses, tuned against the simulator's walking (README, milestone numbers); a test keeps this file equal to the
+# Settings of the leg odometry (spec 2026-12-17, amended): which feet count as standing and how the body velocity is smoothed.
+# First guesses tuned on one simulator recording (README, milestone result); a test keeps this file equal to the
 # defaults of LegConfig in robot_dog_navigation/leg_odometry_math.py.
 /**:
   ros__parameters:
-    stance_height: 0.02    # m, a foot at most this far above the lowest foot can be standing (its weight falls to 0 there)
-    stance_speed: 0.2      # m/s, and its up-down speed in the horizontal frame must be below this
-    velocity_tau: 0.1      # s, first-order low pass on the body velocity
-    max_gap: 0.5           # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
+    stance_load_fraction: 0.5   # a foot stands when its calf load is at least this share of the heaviest of the four
+    min_load: 0.5               # N.m, ... and at least this much (nobody stands when no calf carries anything)
+    velocity_tau: 0.1           # s, first-order low pass on the body velocity
+    min_speed: 0.02             # m/s, a (filtered) planar speed below this is treated as standing still
+    max_gap: 0.5                # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors

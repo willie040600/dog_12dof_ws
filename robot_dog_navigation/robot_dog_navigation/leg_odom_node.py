@@ -1,6 +1,6 @@
 """Leg odometry: /legs_odom (odom -> base_footprint, planar) and /legs/base_lin_vel from the noisy joints and IMU (spec 2026-12-17).
 
-Reads /joint_states_noisy and /imu_noisy (sensor_noise_node) and, once, the first /odom_gt for the start pose
+Reads /joint_states_noisy (positions, velocities and the efforts: which feet stand comes from the calf torque) and /imu_noisy (sensor_noise_node) and, once, the first /odom_gt for the start pose
 (on the real dog that start is AMCL's initial pose). The method and its settings (config/leg_odometry.yaml)
 are in leg_odometry_math.py. odom_footprint_node turns /legs_odom into /odom and the TF when odom:=legs.
 """
@@ -46,11 +46,14 @@ class LegOdomNode(Node):
     def on_joints(self, msg):
         if self.start is None or self.imu is None:
             return
+        if len(msg.effort) != len(msg.name):
+            self.get_logger().warning('/joint_states_noisy has no joint efforts: the leg odometry needs the calf torque to tell which feet stand; message dropped', throttle_duration_sec=5.0)
+            return
         o, g, stamp = self.imu.orientation, self.imu.angular_velocity, msg.header.stamp
         restarts = self.odo.restarts
         try:
             s = self.odo.update(stamp.sec + stamp.nanosec * 1e-9, dict(zip(msg.name, msg.position)),
-                                dict(zip(msg.name, msg.velocity)), (o.x, o.y, o.z, o.w), (g.x, g.y, g.z), self.start)
+                                dict(zip(msg.name, msg.velocity)), dict(zip(msg.name, msg.effort)), (o.x, o.y, o.z, o.w), (g.x, g.y, g.z), self.start)
         except KeyError as e:
             self.get_logger().warning('joint %s is missing from /joint_states_noisy: message dropped' % e, throttle_duration_sec=5.0)
             return
