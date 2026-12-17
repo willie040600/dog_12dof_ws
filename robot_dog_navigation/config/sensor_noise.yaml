@@ -1,0 +1,14 @@
+# Noise on the simulator's /imu and /joint_states for the leg odometry (spec 2026-12-17). These are guesses
+# for a small legged robot, not measurements: replace them with the specs of the real IMU and encoders.
+# A test keeps this file equal to the defaults of NoiseConfig in robot_dog_navigation/sensor_noise_math.py.
+# The second dog (namespace dog2) uses seed + 1, so the two dogs get different noise.
+/**:
+  ros__parameters:
+    seed: 1                          # random seed: the same settings give the same noise every run
+    gyro_noise: 0.005                # rad/s, white noise on each gyro axis at every message
+    gyro_bias_sigma: 3.0e-4          # rad/s, the z gyro bias at the start from N(0, sigma) (about 1 degree a minute)
+    gyro_bias_walk: 1.0e-5           # rad/s per sqrt(s), how fast the bias wanders
+    tilt_noise: 0.005                # rad, white noise on the reported roll and pitch (about 0.3 degrees)
+    joint_position_noise: 0.002      # rad, on every joint position
+    joint_velocity_noise: 0.05       # rad/s, on every joint velocity
+    max_gap: 0.5                     # s, a longer pause between IMU messages is not integrated
