@@ -64,7 +64,10 @@ class OdomFootprintNode(Node):
         twist = msg.twist.twist
         vx, vy, wz = twist.linear.x, twist.linear.y, twist.angular.z
         if self.drift is not None:
+            restarts = self.drift.restarts
             x, y, yaw, vx, vy, wz = self.drift.update(stamp.sec + stamp.nanosec * 1e-9, x, y, yaw, vx, vy, wz)
+            if self.drift.restarts != restarts:
+                self.get_logger().warning('the clock went back (simulator restarted?): the drifting odometry starts over from the true pose')
         q_yaw = rpy_to_quat(0.0, 0.0, yaw)
         self.tf.sendTransform([
             _transform(stamp, self.odom_frame, self.footprint_frame, (x, y, 0.0), q_yaw),

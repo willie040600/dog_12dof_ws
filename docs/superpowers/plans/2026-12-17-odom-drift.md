@@ -15,7 +15,7 @@
 - 預設 `odom:=ideal`，行為和現在逐位元相同；`/odom_gt` 永遠是真值，`nav_eval`、`agent_eval` 和隊伍任務照舊讀它。
 - 只讓 `(x, y, yaw)` 和平面速度 `(vx, vy, wz)` 漂；TF `base_footprint → base_link` 的 z、roll、pitch 用真值；共變異數不動。
 - 誤差模型的預設值（放 `config/odom_drift.yaml`，程式裡的 `DriftConfig` 預設要完全一樣）：`seed` 1（第二隻 2）、`scale_sigma` 0.03（`vx`、`vy`、`wz` 各抽一個，N(1, σ) 截在 ±2σ，每次執行固定）、`velocity_noise` 0.02 m/s、`yaw_rate_noise` 0.005 rad/s、`yaw_bias_sigma` 3e-4 rad/s（起始偏差，N(0, σ)）、`yaw_bias_walk` 1e-5 rad/s/√s、`max_gap` 0.5 s。
-- 起點取第一則訊息的真值位姿；`dt ≤ 0` 的訊息忽略；`dt > max_gap` 不積分。
+- 起點取第一則訊息的真值位姿；同樣的時間戳或稍微亂序（往回不超過 `max_gap`）的訊息忽略；`dt > max_gap` 不積分；時鐘往回跳超過 `max_gap`（模擬器重開）就從真值重新起算（最終審查後的修正）。
 - 不做估計器，不碰 SLAM 模式、行走策略、agent、GUI。
 - 測試用 `cd ~/dog_12dof_ws/robot_dog_navigation && python3 -m pytest test -q`（現在 51 個）；全部新舊測試要過。
 - 提交用 `git add <路徑> && git commit -m ... -- <路徑>`，不要帶到使用者已暫存的 `.vscode/settings.json` 和修改過的 `robot_dog_navigation/rviz/nav.rviz`；提交訊息結尾加 session 給的 `Co-Authored-By` 那一行；提交前 `grep -rlF "$GEMINI_API_KEY"` 不能有結果（金鑰用 `. ~/dog_12dof_ws/.superpowers/sdd/2026-11-10-plan5-agent-nav-chat/bin/key.sh` 載入，不要印出）。

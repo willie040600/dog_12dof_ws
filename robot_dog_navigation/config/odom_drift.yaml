@@ -10,4 +10,4 @@
     yaw_rate_noise: 0.005    # rad/s, white noise on wz at every update
     yaw_bias_sigma: 3.0e-4   # rad/s, the yaw rate bias at the start from N(0, sigma) (about 1 degree a minute)
     yaw_bias_walk: 1.0e-5    # rad/s per sqrt(s), how fast the bias wanders
-    max_gap: 0.5             # s, a longer pause between messages is not integrated
+    max_gap: 0.5             # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors

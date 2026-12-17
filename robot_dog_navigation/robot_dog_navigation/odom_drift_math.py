@@ -23,7 +23,7 @@ class DriftConfig:
     yaw_rate_noise: float = 0.005   # rad/s, white noise on wz at every update
     yaw_bias_sigma: float = 3e-4    # rad/s, the yaw rate bias at the start is drawn from N(0, sigma) (about 1 degree a minute)
     yaw_bias_walk: float = 1e-5     # rad/s per sqrt(s), how fast the bias wanders
-    max_gap: float = 0.5            # s, a longer pause between messages is not integrated
+    max_gap: float = 0.5            # s, a longer pause between messages is not integrated; a clock that jumps back by more re-anchors
 
 
 def wrap(angle):
@@ -43,6 +43,7 @@ class DriftIntegrator:
         self.bias = self._rng.gauss(0.0, config.yaw_bias_sigma)
         self._t = None
         self._last = None
+        self.restarts = 0   # how many times the clock jumped back (the simulator restarted) and the odometry re-anchored
 
     def _scale(self, sigma):
         return 1.0 + max(-2 * sigma, min(2 * sigma, self._rng.gauss(0.0, sigma)))
@@ -54,7 +55,14 @@ class DriftIntegrator:
                 wz * self.scale_yaw + self.bias + self._rng.gauss(0.0, c.yaw_rate_noise))
 
     def update(self, t, x, y, yaw, vx, vy, wz):
-        """t: message time (s); (x, y, yaw): the true pose, used only by the first call as the start; (vx, vy, wz): true body-frame velocity."""
+        """t: message time (s); (x, y, yaw): the true pose, the start on the first call (and again after a clock restart); (vx, vy, wz): true body-frame velocity.
+
+        A message with the same stamp, or a little out of order (up to max_gap back), is ignored. A clock that went
+        back by more than max_gap means the simulator restarted: start over from the true pose, as on the first call.
+        """
+        if self._last is not None and t - self._t < -self.config.max_gap:
+            self.restarts += 1
+            self._last = None
         if self._last is None:
             self._t = t
             self._last = Sample(x, y, wrap(yaw), *self._measure(vx, vy, wz))

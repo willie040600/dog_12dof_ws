@@ -108,7 +108,7 @@ def test_bad_time_steps():
     assert last.x == approx(0.4 * 10 * step)
     t_last = 10 * step
     assert integ.update(t_last, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0) == last        # same stamp: ignored
-    assert integ.update(t_last - 5.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0) == last  # time went backwards: ignored
+    assert integ.update(t_last - 0.1, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0) == last  # a little out of order: ignored
     after = integ.update(t_last + step, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0)         # the clock is still t_last
     assert after.x == approx(last.x + 0.4 * step)
     gap = integ.update(t_last + step + 10.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0)    # a pause: no integration
@@ -116,6 +116,21 @@ def test_bad_time_steps():
     assert gap.vx == approx(0.4)
     resumed = integ.update(t_last + step + 10.0 + step, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0)
     assert resumed.x == approx(after.x + 0.4 * step)
+
+
+def test_clock_restart_reanchors():
+    """The simulator restarted (its clock went back by more than max_gap) while the node kept running: start over from the truth."""
+    integ = DriftIntegrator(ZERO)
+    for i in range(501):
+        old = integ.update(i * 0.02, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0)
+    assert old.x == approx(4.0) and integ.restarts == 0
+    again = integ.update(0.5, 3.0, 1.0, 0.5, 0.4, 0.0, 0.0)
+    assert (again.x, again.y, again.yaw) == approx((3.0, 1.0, 0.5))
+    assert integ.restarts == 1
+    after = integ.update(0.52, 3.0, 1.0, 0.5, 0.4, 0.0, 0.0)
+    assert after.x == approx(3.0 + 0.4 * 0.02 * math.cos(0.5))
+    assert after.y == approx(1.0 + 0.4 * 0.02 * math.sin(0.5))
+    assert integ.restarts == 1
 
 
 def test_bias_walks():
