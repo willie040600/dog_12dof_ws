@@ -1,4 +1,4 @@
-"""ROS side of the Isaac Sim navigation mode: robot_state_publisher, odom_footprint, scan_ground_filter.
+"""ROS side of the Isaac Sim navigation mode: robot_state_publisher, odom_footprint, scan_ground_filter, depth_cloud.
 
 Start robot_dog_description/isaac/robot_dog_nav_sim.py first (it publishes /clock, /joint_states, /odom_gt,
 /scan, /imu, /camera/*), then:  ros2 launch robot_dog_navigation bridge.launch.py [namespace:=dog2]
@@ -29,4 +29,6 @@ def generate_launch_description():
              parameters=[sim_time]),
         Node(package='robot_dog_navigation', executable='scan_ground_filter_node', namespace=ns, remappings=TF,
              parameters=[sim_time]),
+        # camera/depth/image_raw -> camera/depth/points for the local costmap (nothing without a camera)
+        Node(package='robot_dog_navigation', executable='depth_cloud_node', namespace=ns, parameters=[sim_time]),
     ])
