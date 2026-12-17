@@ -122,3 +122,12 @@ def test_dog2_spawn_is_free():
 def test_committed_files_match_the_generator():
     assert load('nav2_params_dog1.yaml') == DOG1
     assert load('nav2_params_dog2.yaml') == DOG2
+
+
+def test_lateral_odom_speed_reaches_mppi():
+    # controller_server zeroes odom speeds below min_*_velocity_threshold before MPPI and the goal checker see them;
+    # the Nav2 default 0.5 for y is above this Omni model's vy_max, so MPPI always started its rollouts at vy = 0
+    for params in (BASE, DOG1, DOG2):
+        ctrl = params['controller_server']['ros__parameters']
+        assert ctrl['min_y_velocity_threshold'] == ctrl['min_x_velocity_threshold'] == 0.001
+        assert ctrl['min_y_velocity_threshold'] < ctrl['FollowPath']['vy_max']

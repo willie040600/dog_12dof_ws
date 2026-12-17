@@ -61,12 +61,18 @@ def build():
 
     ctrl = p['controller_server']['ros__parameters']
     ctrl['controller_frequency'] = 20.0
+    # controller_server zeroes odom speeds below these before MPPI (its rollouts' first state) and the goal checker
+    # see them; Nav2's 0.5 for y suits a diff-drive base and was above vy_max, so MPPI never saw the dog move sideways
+    ctrl['min_y_velocity_threshold'] = ctrl['min_x_velocity_threshold']
     ctrl['general_goal_checker'].update(xy_goal_tolerance=0.10, yaw_goal_tolerance=0.25)
     mppi = ctrl['FollowPath']
     # walk head first: sideways only slowly, for the last few cm at a goal (DiffDrive, with no sidestep at all, got
     # stuck 0.2-0.3 m beside a goal it had overshot); no TwirlingCritic, which made crabbing cheaper than turning;
     # small vy_std, else the samples sit at the vy limit and the dog crabs ~8 deg while cruising
     mppi.update(motion_model='Omni', vx_max=0.5, vx_min=-0.1, vy_max=0.1, vy_std=0.05, wz_max=0.8)
+    # MPPI's ax/ay/az limits stay at Nav2's 3.0 / 3.0 / 3.5 although velocity_smoother passes commands on at 1.0 / 1.0 /
+    # 2.0: matching them (2026-12-17) made nav_eval 70% slower (92 s -> 157 s for the five goals), sideways 4% -> 10%,
+    # and 3 "failed to make progress" instead of 1 (README, "速度與加速度")
 
     for name in ('local_costmap', 'global_costmap'):
         c = p[name][name]['ros__parameters']

@@ -130,6 +130,12 @@ python3 robot_dog_navigation/config/make_nav2_params.py
 （`/odom` 是模擬的真值；預設 0.2 時 AMCL 在主臥偏了 0.32～0.36 m）；MPPI `Omni`（vx −0.1～0.5、vy ±0.1、wz ±0.8，
 `vy_std` 0.05）；goal checker 0.10 m / 0.25 rad；footprint 0.44 × 0.32 m；inflation 0.35 m、`cost_scaling_factor` 10
 （MPPI 建議的陡峭衰減；公寓的門口寬 0.8 m，每一點離門框都在 0.40 m 內）。
+速度與加速度（2026-12-17 對照 Jazzy 原始碼和 `nav_eval`）：
+- `controller_server` 的 `min_y_velocity_threshold` 改成 0.001（預設 0.5 比 `vy_max` 0.1 還高：低於門檻的 odom 速度會先被歸零才給 MPPI 和到點檢查，
+  所以 MPPI 一直以為狗沒有在側移）。同條件的 `--no-camera` `nav_eval`：5/5，總時間 85 s（舊 92 s），側移 5%（舊 4%），沒有進展 0 次（舊 1 次），沒有退步。
+- MPPI 的 `ax/ay/az` 上限**維持 Nav2 預設的 3.0 / 3.0 / 3.5**，雖然 `velocity_smoother` 的 `max_accel` 是 1.0 / 1.0 / 2.0。
+  把 MPPI 改成一樣（1.0 / 2.0）試過：5/5 但總時間 157 s、側移 10%、沒有進展 3 次，更慢更斜，所以沒有採用
+  （原因沒有深究；只比較了一次，沒有重複。）
 
 **頭朝前走**：狗雖然能側移，導航時要轉身面向路徑、頭朝前走，不要斜著走。`nav_eval` 每個目標印出 `sideways`：
 移動時間中，行進方向偏離機頭 20° 以上的比例（0.2 s 平均，步態的左右晃動不算；倒退也算）。
