@@ -15,7 +15,7 @@ def _vector(text, default):
     return np.array([float(v) for v in text.split()]) if text else np.array(default, dtype=float)
 
 
-def _rotation_rpy(roll, pitch, yaw):
+def rotation_rpy(roll, pitch, yaw):
     cr, sr, cp, sp, cy, sy = np.cos(roll), np.sin(roll), np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw)
     rz = np.array([[cy, -sy, 0], [sy, cy, 0], [0, 0, 1]])
     ry = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]])
@@ -52,7 +52,7 @@ class LegChain:
             rpy = _vector(origin.get('rpy') if origin is not None else None, (0, 0, 0))
             axis_xyz = _vector(axis.get('xyz') if axis is not None else None, (1, 0, 0))
             revolute = joint.get('type') in ('revolute', 'continuous')
-            chain.append((joint.get('name'), revolute, xyz, _rotation_rpy(*rpy), axis_xyz / np.linalg.norm(axis_xyz)))
+            chain.append((joint.get('name'), revolute, xyz, rotation_rpy(*rpy), axis_xyz / np.linalg.norm(axis_xyz)))
             link = joint.find('parent').get('link')
         chain.reverse()
         if not any(j[1] for j in chain):
