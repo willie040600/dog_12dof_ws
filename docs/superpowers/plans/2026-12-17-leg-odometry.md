@@ -10,6 +10,11 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-17-leg-odometry-design.md`（前一份：`2026-12-17-odom-drift-design.md`，已合併，`odom_drift_math.py` 的 `Sample`、`wrap` 和時間處理規則照用）
 
+> **修訂（2026-12-17，Task 5 之後）：** Task 3 的著地判斷（高度加垂直速度、`stance_height`、`stance_speed`）和下面 Global Constraints 的
+> `LegConfig` 預設值已被取代：著地由小腿力矩判斷，設定是 `stance_load_fraction` 0.5、`min_load` 0.5、`velocity_tau` 0.1、`min_speed` 0.02、
+> `max_gap` 0.5；`LegOdometry.update` 多了 `joint_effort` 參數，`SensorNoise` 多了 `efforts()` 和 `joint_effort_noise`（0.3）。
+> 理由和數字見規格第 7 節、README「里程碑結果」和台帳的 `Ruling:`。其餘照舊。
+
 ## Global Constraints
 
 - `odom:=ideal`（預設）和 `odom:=drift` 的行為不變；`/odom_gt` 永遠是真值，`nav_eval`、`agent_eval`、隊伍任務、策略、`robot_state_publisher` 照舊讀 `/odom_gt`、`/imu`、`/joint_states`。

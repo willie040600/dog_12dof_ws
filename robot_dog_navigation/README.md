@@ -174,9 +174,10 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
 
 做法（`leg_odometry_math.py`，純 Python，有單元測試）：
 1. 用 URDF 的關節鏈（`leg_kinematics_math.py`）算每隻腳相對機身的位置 `p` 和速度 `v = J q̇`。
-2. 把腳轉到水平面（用 IMU 的 roll、pitch）：比最低的腳高不到 `stance_height`、而且上下速度小於 `stance_speed` 的腳算著地，權重隨高度線性遞減。
-   不靠馬達力矩（真狗的馬達不一定回報）。
-3. 著地的腳不動 ⇒ 機身速度 = −(v + ω × p)（ω 是陀螺儀），對著地腳加權平均後做一階低通；沒有腳著地時維持上一個值。
+2. 哪些腳著地看**小腿力矩**（每隻腳最後一個關節）：力矩絕對值 ≥ 四腳中最大者的一半（`stance_load_fraction`），而且 ≥ `min_load`（0.5 N·m）的腳算著地。
+   這需要真狗回報關節力矩或馬達電流。（用腳的高度和垂直速度判斷行不通：這個策略的遊腳只離地約 0.4 cm，見下面第一次里程碑量測。）
+3. 著地的腳不動 ⇒ 機身速度 = −(v + ω × p)（ω 是陀螺儀），對著地腳平均後做一階低通；沒有腳著地時維持上一個值。
+   濾波後的平面速度小於 `min_speed`（0.02 m/s）就當作靜止、不積分（零速度更新）；比這慢的真實移動不會被積分。
 4. 航向取 IMU 的 yaw，把機身速度轉到 odom 座標系，積分成 x、y。起點取第一則 `/odom_gt`（真狗上是 AMCL 的初始位姿）。
 
 模擬的 IMU 和關節都是完美的，所以 `sensor_noise_node` 先給它們加雜訊（`config/sensor_noise.yaml`；種子固定，第二隻狗加 1）。
@@ -188,13 +189,14 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
 | `gyro_bias_sigma` / `gyro_bias_walk` | 3.0e-4 rad/s / 1.0e-5 rad/s/√s | z 軸偏差的起始值和隨機漫步；航向就是這個偏差的積分（沒有磁力計的 IMU 會這樣漂） |
 | `tilt_noise` | 0.005 rad | roll、pitch 的白雜訊（約 0.3°） |
 | `joint_position_noise` / `joint_velocity_noise` | 0.002 rad / 0.05 rad/s | 每個關節的位置、速度 |
+| `joint_effort_noise` | 0.3 N·m | 每個關節的力矩（著地判斷讀它） |
 
-腿式里程計自己的設定在 `config/leg_odometry.yaml`：`stance_height` 0.02 m、`stance_speed` 0.2 m/s、`velocity_tau` 0.1 s、`max_gap` 0.5 s（先用預設，之後用模擬器的量測調）。
+腿式里程計自己的設定在 `config/leg_odometry.yaml`：`stance_load_fraction` 0.5、`min_load` 0.5 N·m、`velocity_tau` 0.1 s、`min_speed` 0.02 m/s、`max_gap` 0.5 s（在一段錄下來的模擬資料上調的）。
 
 限制：只假設平地、點足、沒有加速度計融合（IMU 只用方向和角速度）；只測定位模式。
 `ros2 launch robot_dog_navigation leg_odom.launch.py` 可以單獨啟動這兩個節點，導航仍用真實的里程計，只用來把估計和真值比對。
 
-#### 里程碑結果（2026-12-17，**未達標，停在這裡**）
+#### 第一次里程碑量測（2026-12-17，用腳的高度判斷著地，**未達標**；留作紀錄）
 
 量法：模擬器 `--no-camera`，Nav2 用真值里程計，腿式里程計只旁觀（`leg_odom.launch.py`）。狗先站著，再跑 `nav_eval` 的 5 個目標（共走 22.8 m，真值平均 0.37 m/s）。
 下表是把錄下來的原始資料離線重播的結果（程式和雜訊種子和節點相同；用預設設定，和線上量測 86.8% 相符）。
@@ -212,7 +214,7 @@ TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip
 3. **站立**：模擬器回報的速度訊號不是它位置的導數。陀螺儀平均讀到 (−0.004, −0.011, 0.002) rad/s，但姿態四元數沒有變（由四元數算出的角速度約 1e-4）；關節速度也有最大 0.1 rad/s 的偏差。
    把關節速度改成位置差分、角速度改由姿態差分算，站立漂移降到 0.002 m / 60 s（沒有測差分放大的位置雜訊；真狗的陀螺儀偏差則要另外估）。
 
-試過但還沒採用的著地判斷（離線估算，不是已提交的程式）：關節力矩 `|τ大腿|+|τ小腿|` > 2 N·m 當作著地，走路中位數誤差約 16%（p95 29%）；設計文件說過不靠馬達力矩（真狗不一定回報），所以需要你決定。
+這之後依你的決定改用關節力矩判斷著地，結果見下一節。
 
 `config/nav2_params.yaml` 由 `config/make_nav2_params.py` 從 Jazzy 的預設參數產生，**改參數請改腳本再重新產生**：
 ```bash
