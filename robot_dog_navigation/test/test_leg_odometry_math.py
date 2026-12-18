@@ -7,7 +7,7 @@ from pytest import approx
 
 from robot_dog_navigation.footprint_math import rpy_to_quat
 from robot_dog_navigation.leg_kinematics_math import load_legs
-from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry, truth_is_fresh
+from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry, stale_input, truth_is_fresh
 from robot_dog_navigation.sensor_noise_math import NoiseConfig, SensorNoise
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -249,3 +249,36 @@ def test_a_true_pose_from_before_a_clock_restart_cannot_start_the_odometry():
     assert not truth_is_fresh(100.0, 100.6, 0.5)
     assert not truth_is_fresh(100.0, 0.3, 0.5)                     # the clock went back: this pose is the old world
     assert not truth_is_fresh(0.3, 100.0, 0.5)
+
+
+def test_a_stopped_imu_is_noticed():
+    """The odometry reads the latest /odom_gt and /imu_noisy next to every joint message; either one that is not from about the
+    same time (the sensor stopped, or it is from before a clock restart) must stop the message, and be named in the warning."""
+    assert stale_input(100.0, 100.0, 100.0, 0.5) is None
+    assert stale_input(100.0, 99.9, 100.2, 0.5) is None               # a little old or a little new: fine
+    assert stale_input(100.0, 100.0, 99.0, 0.5) == 'imu'              # the IMU stopped a second ago
+    assert stale_input(100.0, 99.0, 100.0, 0.5) == 'odom_gt'
+    assert stale_input(0.3, 100.0, 0.2, 0.5) == 'odom_gt'             # restarted clock: the true pose is the old world, the IMU is fresh
+    assert stale_input(0.3, 0.2, 100.0, 0.5) == 'imu'                 # and the other way round
+    assert stale_input(100.0, 99.0, 99.0, 0.5) == 'odom_gt'           # both: the true pose is named first
+
+
+def test_the_true_pose_is_only_needed_to_start():
+    """On a real dog /odom_gt is the initial pose, not a stream: once the odometry runs, a stale or missing one must not stop it."""
+    assert stale_input(100.0, 50.0, 100.0, 0.5, truth_needed=False) is None
+    assert stale_input(100.0, None, 100.0, 0.5, truth_needed=False) is None
+    assert stale_input(100.0, None, 100.0, 0.5) == 'odom_gt'                 # needed, and never received
+    assert stale_input(100.0, 50.0, 99.0, 0.5, truth_needed=False) == 'imu'  # the IMU is read every time
+
+
+def test_needs_truth_when_it_starts_or_the_clock_went_back():
+    odo = LegOdometry(LEGS, LegConfig())
+    walk = joints((-0.3, 0.0, 0.0))
+    assert odo.needs_truth(0.0)                                              # the first message
+    odo.update(0.0, *walk, LEVEL, ZERO3, ZERO3)
+    assert not odo.needs_truth(0.02)
+    assert not odo.needs_truth(0.0 + 10.0)                                   # a pause is not a restart
+    assert not odo.needs_truth(-0.3)                                         # a little out of order is ignored, not a restart
+    assert odo.needs_truth(-0.6)                                             # more than max_gap back: the simulator restarted
+    odo.update(-0.6, *walk, LEVEL, ZERO3, ZERO3)
+    assert odo.restarts == 1 and not odo.needs_truth(-0.58)

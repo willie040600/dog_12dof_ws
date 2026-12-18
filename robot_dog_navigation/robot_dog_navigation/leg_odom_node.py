@@ -12,9 +12,10 @@ from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState
 
 from robot_dog_navigation.dataclass_params import declare_dataclass
+from robot_dog_navigation.joint_state_check import joint_state_problem
 from robot_dog_navigation.footprint_math import rpy_to_quat, split_footprint
 from robot_dog_navigation.leg_kinematics_math import load_legs
-from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry, truth_is_fresh
+from robot_dog_navigation.leg_odometry_math import LegConfig, LegOdometry, stale_input
 
 
 class LegOdomNode(Node):
@@ -44,12 +45,19 @@ class LegOdomNode(Node):
         self.imu = msg
 
     def on_joints(self, msg):
-        if self.truth is None or self.imu is None:
+        if self.imu is None:
             return
         stamp = msg.header.stamp
         t = stamp.sec + stamp.nanosec * 1e-9
-        if not truth_is_fresh(self.truth[0], t, self.max_gap):
-            self.get_logger().warning('waiting for an /odom_gt from the same time as /joint_states_noisy (the clock jumped?): message dropped', throttle_duration_sec=5.0)
+        stale = stale_input(t, self.truth[0] if self.truth else None, self.imu.header.stamp.sec + self.imu.header.stamp.nanosec * 1e-9,
+                            self.max_gap, truth_needed=self.odo.needs_truth(t))
+        if stale:
+            self.get_logger().warning('the latest /%s is missing or not from the same time as /joint_states_noisy (the sensor stopped, or the clock jumped?): message dropped'
+                                      % ('odom_gt' if stale == 'odom_gt' else 'imu_noisy'), throttle_duration_sec=5.0)
+            return
+        problem = joint_state_problem(msg.name, msg.position, msg.velocity, msg.effort)
+        if problem:
+            self.get_logger().warning('/joint_states_noisy is not consistent (%s): message dropped' % problem, throttle_duration_sec=5.0)
             return
         if len(msg.effort) != len(msg.name):
             self.get_logger().warning('/joint_states_noisy has no joint efforts: the leg odometry needs the calf torque to tell which feet stand; message dropped', throttle_duration_sec=5.0)
@@ -58,7 +66,7 @@ class LegOdomNode(Node):
         restarts = self.odo.restarts
         try:
             s = self.odo.update(t, dict(zip(msg.name, msg.position)),
-                                dict(zip(msg.name, msg.velocity)), dict(zip(msg.name, msg.effort)), (o.x, o.y, o.z, o.w), (g.x, g.y, g.z), self.truth[1])
+                                dict(zip(msg.name, msg.velocity)), dict(zip(msg.name, msg.effort)), (o.x, o.y, o.z, o.w), (g.x, g.y, g.z), self.truth[1] if self.truth else (0.0, 0.0, 0.0))
         except KeyError as e:
             self.get_logger().warning('joint %s is missing from /joint_states_noisy: message dropped' % e, throttle_duration_sec=5.0)
             return

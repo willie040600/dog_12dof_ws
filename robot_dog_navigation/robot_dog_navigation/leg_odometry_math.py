@@ -35,6 +35,18 @@ def truth_is_fresh(truth_t, t, max_gap):
     return abs(t - truth_t) <= max_gap
 
 
+def stale_input(t, truth_t, imu_t, max_gap, truth_needed=True):
+    """None when the inputs read next to a joint message at time t are usable; else the name of the one that is not
+    ('odom_gt' first): the latest /imu_noisy (stamped imu_t) must be within max_gap of t (a stopped sensor, or one from before a
+    clock restart); the latest /odom_gt (stamped truth_t, None if never received) only when truth_needed, i.e. when the odometry
+    is about to (re)start from it (LegOdometry.needs_truth)."""
+    if truth_needed and (truth_t is None or not truth_is_fresh(truth_t, t, max_gap)):
+        return 'odom_gt'
+    if not truth_is_fresh(imu_t, t, max_gap):       # the same rule: a stamp within max_gap of the message time
+        return 'imu'
+    return None
+
+
 class LegOdometry:
     def __init__(self, legs, config):
         self.legs = legs
@@ -47,6 +59,10 @@ class LegOdometry:
         self._last = None
         self._velocity = None                          # filtered body velocity, None until the first standing foot
         self._last_stance_t = None                     # message time when a foot last stood
+
+    def needs_truth(self, t):
+        """True when update(t, ...) would start the odometry from truth_pose: the first call, or a clock that went back by more than max_gap."""
+        return self._last is None or t - self._t < -self.config.max_gap
 
     def update(self, t, joint_pos, joint_vel, joint_effort, quat_xyzw, gyro, truth_pose):
         """t: message time (s); joint_pos / joint_vel / joint_effort: dicts by joint name (rad, rad/s, N.m); quat_xyzw, gyro: the IMU (body frame);
