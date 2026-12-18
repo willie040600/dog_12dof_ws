@@ -11,6 +11,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import Imu, JointState
 
 from robot_dog_navigation.dataclass_params import declare_dataclass
+from robot_dog_navigation.joint_state_check import joint_state_problem
 from robot_dog_navigation.sensor_noise_math import NoiseConfig, SensorNoise
 
 
@@ -34,10 +35,13 @@ class SensorNoiseNode(Node):
         self.imu_pub.publish(out)
 
     def on_joints(self, msg):
+        problem = joint_state_problem(msg.name, msg.position, msg.velocity, msg.effort)
+        if problem:
+            self.get_logger().warning('/joint_states is not consistent (%s): message dropped, no noise added' % problem, throttle_duration_sec=5.0)
+            return
         out = copy.deepcopy(msg)
-        if len(msg.position) == len(msg.velocity):
-            out.position, out.velocity = self.noise.joints(msg.position, msg.velocity)
-        if len(msg.effort) == len(msg.name):
+        out.position, out.velocity = self.noise.joints(msg.position, msg.velocity)
+        if len(msg.effort):
             out.effort = self.noise.efforts(msg.effort)
         self.joint_pub.publish(out)
 
