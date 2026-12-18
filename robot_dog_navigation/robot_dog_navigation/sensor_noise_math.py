@@ -30,7 +30,8 @@ class SensorNoise:
     def __init__(self, config):
         self.config = config
         self._rng = random.Random(config.seed)
-        self._effort_rng = random.Random(config.seed + 1000)       # its own stream: reading efforts does not change the other noise
+        self._joint_rng = random.Random(config.seed + 2000)        # one stream each for the IMU, the joint position/velocity and the efforts:
+        self._effort_rng = random.Random(config.seed + 1000)       # /imu and /joint_states callbacks run in a different order every run
         self.bias = self._rng.gauss(0.0, config.gyro_bias_sigma)   # z gyro bias, rad/s
         self.yaw_error = 0.0                                       # rad, the reported yaw minus the true yaw
         self._t = None
@@ -63,7 +64,7 @@ class SensorNoise:
         self.bias += self._rng.gauss(0.0, c.gyro_bias_walk * math.sqrt(dt))
 
     def joints(self, positions, velocities):
-        c, rng = self.config, self._rng
+        c, rng = self.config, self._joint_rng
         return ([p + rng.gauss(0.0, c.joint_position_noise) for p in positions],
                 [v + rng.gauss(0.0, c.joint_velocity_noise) for v in velocities])
 

@@ -115,3 +115,21 @@ def test_effort_noise_does_not_change_position_and_velocity_noise():
         out_b.append(b.joints([0.0, 1.0], [0.0, 1.0]))
         b.efforts([1.0, 2.0])
     assert out_a == out_b
+
+
+def test_imu_noise_does_not_depend_on_when_the_joint_messages_arrive():
+    """/imu and /joint_states are separate topics: the order their callbacks run in changes from run to run. The same seed must
+    still give the same IMU noise (and the same joint noise) whatever happens in between."""
+    q, g = rpy_to_quat(0.1, -0.2, 0.7), (0.1, -0.2, 0.3)
+    a, b = SensorNoise(NoiseConfig()), SensorNoise(NoiseConfig())
+    imu_a, imu_b, joints_a, joints_b = [], [], [], []
+    for i in range(20):
+        imu_a.append(a.imu(i * 0.02, q, g))
+        joints_a.append(a.joints([0.0, 1.0], [0.0, 1.0]))
+    for i in range(20):
+        for _ in range(i % 3):                                       # a different number of joint messages before each IMU message
+            joints_b.append(b.joints([0.0, 1.0], [0.0, 1.0]))
+        imu_b.append(b.imu(i * 0.02, q, g))
+    assert imu_a == imu_b
+    assert joints_a[:len(joints_b)] == joints_b                      # and the joint noise is the same sequence, however it is interleaved
+    assert b.bias == a.bias
