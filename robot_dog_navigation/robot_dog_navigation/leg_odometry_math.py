@@ -120,8 +120,10 @@ class LegOdometry:
         if math.hypot(velocity[0], velocity[1]) < c.min_speed:
             velocity = np.zeros(3)
         world = rotation @ velocity
-        self._x += float(world[0]) * dt
-        self._y += float(world[1]) * dt
+        mid_yaw = wrap(self._last.yaw + 0.5 * wrap(yaw - self._last.yaw))      # the midpoint rule: the heading in the middle of the step
+        mid = rotation_rpy(roll, pitch, mid_yaw) @ velocity
+        self._x += float(mid[0]) * dt
+        self._y += float(mid[1]) * dt
         self._t = t
         self.contacts = weights
         self.body_velocity = tuple(float(v) for v in velocity)

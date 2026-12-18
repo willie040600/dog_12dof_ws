@@ -61,6 +61,20 @@ def test_turning_walk_follows_the_arc():
     assert s.yaw == approx(1.0, abs=1e-9)
 
 
+def test_the_integration_uses_the_heading_in_the_middle_of_the_step():
+    """The midpoint rule (spec 3.3): a body velocity held while the heading turns through a step is rotated by the heading at the
+    middle of the step. End-point Euler (the heading at the end) turns the whole path by half a step's rotation: 1.4 mm in x and
+    2.5 mm in y after 2 s on this 0.6 m circle; the midpoint rule is 100 times closer."""
+    for w, steps in ((0.5, 100), (1.5, 200)):
+        s, _ = run(V=(0.3, 0.0, 0.0), w=(0.0, 0.0, w), steps=steps)
+        t, radius = steps * 0.02, 0.3 / w
+        assert s.x == approx(radius * math.sin(w * t), abs=2e-5)
+        assert s.y == approx(radius * (1 - math.cos(w * t)), abs=2e-5)
+        assert s.yaw == approx(math.atan2(math.sin(w * t), math.cos(w * t)), abs=1e-9)      # the reported yaw is the one at the end of the step, wrapped
+    s, _ = run(V=(0.3, 0.0, 0.0), w=(0.0, 0.0, 0.5), steps=100)
+    assert (s.vx, s.vy) == approx((0.3, 0.0), abs=1e-9)           # the twist is the body velocity: unchanged by how the path is integrated
+
+
 def test_swing_leg_is_ignored():
     """A leg whose calf carries a light load is in the air, whatever its hip and thigh read and however its joints move."""
     for swing in (('FL',), ('FL', 'RR')):
