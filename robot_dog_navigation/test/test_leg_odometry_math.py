@@ -148,6 +148,37 @@ def test_light_load_everywhere_is_not_standing_even_if_equal():
     assert odo.body_velocity == (0.0, 0.0, 0.0)
 
 
+def test_walking_starts_after_standing_through_the_zero_velocity_threshold():
+    """Stand 1 s (the filtered velocity is 0), then walk at 0.05 m/s. The filter ramps up through min_speed (0.02 m/s) on its way:
+    the filtered velocity must keep tracking while the output is still 0, or a slow walk never gets going."""
+    odo = LegOdometry(LEGS, LegConfig())
+    still, slow = joints(ZERO3), joints((-0.05, 0.0, 0.0))
+    for i in range(51):
+        odo.update(i * 0.02, *still, LEVEL, ZERO3, ZERO3)
+    s = None
+    for i in range(51, 551):                                         # 10 s of walking
+        s = odo.update(i * 0.02, *slow, LEVEL, ZERO3, ZERO3)
+    assert 0.48 < s.x <= 0.5                                         # 0.05 x 10 s, less the 0.1 s it took the filter to get over 0.02 m/s
+    assert odo.body_velocity[0] == approx(0.05, abs=1e-3)
+
+
+def test_the_calf_torque_counts_by_its_size_not_its_sign():
+    """The sign of a torque depends on the motor and the joint axis: a foot stands by |torque|."""
+    walk = joints((-0.3, 0.0, 0.0), load=-LOAD)
+    odo = LegOdometry(LEGS, LegConfig())
+    for i in range(51):
+        s = odo.update(i * 0.02, *walk, LEVEL, ZERO3, ZERO3)
+    assert all(c == 1.0 for c in odo.contacts.values())
+    assert s.x == approx(0.3 * 50 * 0.02, abs=1e-9)
+    pos, vel, eff = joints((-0.3, 0.0, 0.0), swing=('FL',))          # one foot swinging; two others carry a negative load
+    for name in ('FR', 'RL'):
+        eff[LEGS[name].joint_names[-1]] = -LOAD
+    odo = LegOdometry(LEGS, LegConfig())
+    odo.update(0.0, pos, vel, eff, LEVEL, ZERO3, ZERO3)
+    odo.update(0.02, pos, vel, eff, LEVEL, ZERO3, ZERO3)
+    assert odo.contacts['FL'] == 0.0 and odo.contacts['FR'] == 1.0 and odo.contacts['RL'] == 1.0 and odo.contacts['RR'] == 1.0
+
+
 def test_standing_still():
     s, _ = run(steps=1000)
     assert (s.x, s.y) == approx((0.0, 0.0), abs=1e-12)
