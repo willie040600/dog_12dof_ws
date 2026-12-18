@@ -46,6 +46,20 @@ def common(d, k):
         d[k] = 0.5
 
 
+def add_depth_source(voxel):
+    """The camera's depth cloud (depth_cloud_node) next to the LiDAR scan in the local costmap's voxel layer, for what
+    passes under the LiDAR (0.31 m up; the body is 0.27 m tall).
+    A source's height band keeps points for marking AND clearing; the layer's own minimum then skips the points below
+    it when marking. So the source minimum is under the floor (rays to the floor stay, and they clear what stood
+    there) and the layer minimum above it (the floor itself is never marked). The source maximum is the dog's height
+    plus a margin: table tops and chair seats the dog walks under must not become walls."""
+    voxel['min_obstacle_height'] = 0.05
+    voxel['observation_sources'] = 'scan depth'
+    voxel['depth'] = {'topic': '/camera/depth/points', 'data_type': 'PointCloud2', 'marking': True, 'clearing': True,
+                      'min_obstacle_height': -0.05, 'max_obstacle_height': 0.40, 'obstacle_min_range': 0.0,
+                      'obstacle_max_range': 2.0, 'raytrace_min_range': 0.0, 'raytrace_max_range': 2.5}
+
+
 def build():
     """nav2_params.yaml (one dog) as a dict."""
     p = yaml.safe_load(open(NAV2))
@@ -83,6 +97,8 @@ def build():
         c['inflation_layer'].update(inflation_radius=0.35, cost_scaling_factor=10.0)
         layer = c['voxel_layer'] if 'voxel_layer' in c else c['obstacle_layer']
         layer['scan']['topic'] = '/scan_filtered'
+        if 'voxel_layer' in c:
+            add_depth_source(layer)
 
     vs = p['velocity_smoother']['ros__parameters']
     vs.update(max_velocity=[0.5, 0.1, 0.8], min_velocity=[-0.1, -0.1, -0.8], max_accel=[1.0, 1.0, 2.0],

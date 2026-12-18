@@ -29,6 +29,7 @@ setup(
             'sensor_noise_node = robot_dog_navigation.sensor_noise_node:main',
             'leg_odom_node = robot_dog_navigation.leg_odom_node:main',
             'scan_ground_filter_node = robot_dog_navigation.scan_ground_filter_node:main',
+            'depth_cloud_node = robot_dog_navigation.depth_cloud_node:main',
             'nav_eval = robot_dog_navigation.nav_eval:main',
             'check_map = robot_dog_navigation.check_map:main',
             'peer_obstacles_node = robot_dog_navigation.peer_obstacles_node:main',

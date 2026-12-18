@@ -118,6 +118,7 @@ ros2 run robot_dog_navigation send_goal --ns dog2 -2.5 -0.3 180
 | `sensor_noise_node`（`odom:=legs`） | `/imu`、`/joint_states` | `/imu_noisy`、`/joint_states_noisy`（加了雜訊；只有腿式里程計讀它們） |
 | `leg_odom_node`（`odom:=legs`） | `/joint_states_noisy`、`/imu_noisy`、`/odom_gt`（只當起點，開機和時鐘重開時用） | `/legs_odom`（`odom→base_footprint`，平面）、`/legs/base_lin_vel`（機身座標系的速度，目前沒人訂閱） |
 | `scan_ground_filter_node` | `/scan` + TF `odom→laser_link` | `/scan_filtered`：在 `odom` 中高度 < 0.05 m 的回波設為 `inf` |
+| `depth_cloud_node` | `camera/depth/image_raw`（32FC1 公尺或 16UC1 毫米）、`camera/camera_info` | `camera/depth/points`（PointCloud2，相機座標，每 8×8 像素取一點，0.1–3.5 m）；沒有相機（`--no-camera`）時什麼都不發 |
 
 TF 樹：`map → odom → base_footprint → base_link → {FL/FR/RL/RR 的 hip、thigh、calf，imu_link，laser_link，camera_link → camera_optical_link}`
 
@@ -280,7 +281,21 @@ python3 robot_dog_navigation/config/make_nav2_params.py
   所以 MPPI 一直以為狗沒有在側移）。同條件的 `--no-camera` `nav_eval`：5/5，總時間 85 s（舊 92 s），側移 5%（舊 4%），沒有進展 0 次（舊 1 次），沒有退步。
 - MPPI 的 `ax/ay/az` 上限**維持 Nav2 預設的 3.0 / 3.0 / 3.5**，雖然 `velocity_smoother` 的 `max_accel` 是 1.0 / 1.0 / 2.0。
   把 MPPI 改成一樣（1.0 / 2.0）試過：5/5 但總時間 157 s、側移 10%、沒有進展 3 次，更慢更斜，所以沒有採用
-  （原因沒有深究；只比較了一次，沒有重複。）
+  （MPPI 規劃時有較大的自由度，由平滑器去削；單次比較，沒有分開多跑）。
+
+**矮的東西（深度相機）**：2D LiDAR 離地 0.31 m，比身體（0.27 m）還高，花盆、鞋子、矮凳會從光束下面穿過去。
+所以本地 costmap 的 `voxel_layer` 除了雷射，還吃 `depth_cloud_node` 的點雲（`depth` 來源，只在本地，不在全域：
+全域是 2D 的 `ObstacleLayer`，雷射每掃過一次就會把這些點清掉，會閃）。高度帶的設計：
+- 來源的 `min_obstacle_height` −0.05 m、`max_obstacle_height` 0.40 m：Nav2 對標記**和清除**都只留這個高度帶內的點，
+  所以地板的點要留著（射線穿過地板才會清掉以前標過的東西）；上限是狗的高度加餘裕，桌面和椅面（狗能從下面走過去）不會變成牆。
+- 圖層自己的 `min_obstacle_height` 0.05 m：標記時跳過低於它的點，地板本身不會被標成障礙。
+- 標記到 2.0 m、射線到 2.5 m。
+限制：相機離地約 0.29 m、垂直視角 54.5°，**腳前約 0.6 m 內看不到地板上的東西**；標記只會被「之後射到更遠處的射線」清掉。
+**在這個公寓裡沒有量到好處（2026-12-17）**：只有 Pot_02 低於光達平面（0.24 m），但它上面的植物葉子（0.21–0.5 m）擋在光達的高度上，
+光達本來就看得到；有、沒有 `depth` 來源的本地 costmap 文字地圖逐字相同，點雲有進到 voxel grid（0.25 m 以下有 100 多個被標記的欄位，
+多是牆的下半部），但沒有任何東西因此多被標出來。沒有用帶相機的 `nav_eval` 比較過，也沒有量到即時率和 CPU 的代價。
+只在真的家裡有「光達看不到的矮東西」時才可能有用。這個分支原本因此沒有合進 main；2026-12-18 依使用者的決定合進來了，
+所以上面兩項沒量的東西（帶相機的 `nav_eval`、即時率、CPU）合併時**也沒有量**：預設的 Nav2 現在會多吃 `/camera/depth/points`，沒有相機時這個來源沒有資料（不會擋住 costmap）。
 
 **頭朝前走**：狗雖然能側移，導航時要轉身面向路徑、頭朝前走，不要斜著走。`nav_eval` 每個目標印出 `sideways`：
 移動時間中，行進方向偏離機頭 20° 以上的比例（0.2 s 平均，步態的左右晃動不算；倒退也算）。

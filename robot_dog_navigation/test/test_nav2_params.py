@@ -131,3 +131,33 @@ def test_lateral_odom_speed_reaches_mppi():
         ctrl = params['controller_server']['ros__parameters']
         assert ctrl['min_y_velocity_threshold'] == ctrl['min_x_velocity_threshold'] == 0.001
         assert ctrl['min_y_velocity_threshold'] < ctrl['FollowPath']['vy_max']
+
+
+def test_depth_cloud_in_the_local_voxel_layer_only():
+    # the camera sees what passes under the LiDAR (0.31 m up, the body is 0.27 m tall); the global costmap's 2D
+    # ObstacleLayer would clear those marks again with every LiDAR beam that passes over them
+    for params, topic in ((BASE, '/camera/depth/points'), (DOG1, '/camera/depth/points'),
+                          (DOG2, '/dog2/camera/depth/points')):
+        voxel = costmap(params, 'local_costmap')['voxel_layer']
+        assert voxel['observation_sources'].split() == ['scan', 'depth']
+        depth = voxel['depth']
+        assert depth['topic'] == topic and depth['data_type'] == 'PointCloud2'
+        assert depth['marking'] and depth['clearing']
+        glob = costmap(params, 'global_costmap')['obstacle_layer']
+        assert glob['observation_sources'] == 'scan'
+
+
+def test_depth_floor_clears_but_never_marks():
+    # observation_buffer keeps a source's points between its min and max height for marking AND clearing, and the
+    # voxel layer then skips points below its own min_obstacle_height when marking: a source minimum under the floor
+    # keeps the rays to the floor, which clear what stood there; the layer minimum keeps the floor itself unmarked
+    voxel = costmap(BASE, 'local_costmap')['voxel_layer']
+    depth = voxel['depth']
+    assert depth['min_obstacle_height'] < 0.0 < voxel['min_obstacle_height'] == 0.05
+    # a dog fits under tables and chair seats: the camera ignores what is higher than the dog plus a margin
+    assert depth['max_obstacle_height'] == 0.40
+    top = voxel['origin_z'] + voxel['z_resolution'] * voxel['z_voxels']
+    assert top >= depth['max_obstacle_height']
+    assert depth['obstacle_max_range'] == 2.0 and depth['raytrace_max_range'] == 2.5
+    from robot_dog_navigation.depth_cloud_math import MAX_RANGE
+    assert MAX_RANGE >= depth['raytrace_max_range']
