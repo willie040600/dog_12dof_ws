@@ -211,6 +211,21 @@ def test_bad_time_steps():
     assert resumed.x == approx(after.x + 0.3 * 0.02)
 
 
+def test_the_old_velocity_is_forgotten_after_a_pause():
+    """Walking, then a pause longer than max_gap (nothing is integrated), then standing still: the velocity from before the
+    pause must not come back as a decaying tail (0.3 m/s x tau 0.1 s = 3 cm of phantom walking)."""
+    odo = LegOdometry(LEGS, LegConfig())
+    walk, still = joints((-0.3, 0.0, 0.0)), joints(ZERO3)
+    for i in range(26):
+        odo.update(i * 0.02, *walk, LEVEL, ZERO3, ZERO3)
+    t = 25 * 0.02 + 2.0
+    gap = odo.update(t, *still, LEVEL, ZERO3, ZERO3)                  # the message that ends the pause: not integrated
+    for i in range(1, 51):
+        s = odo.update(t + i * 0.02, *still, LEVEL, ZERO3, ZERO3)
+    assert s.x == approx(gap.x, abs=1e-9)
+    assert odo.body_velocity == (0.0, 0.0, 0.0)
+
+
 def test_clock_restart_reanchors():
     odo = LegOdometry(LEGS, LegConfig())
     walk = joints((-0.3, 0.0, 0.0))

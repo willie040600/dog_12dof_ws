@@ -74,7 +74,7 @@ class LegOdometry:
             self._last = Sample(self._x, self._y, self._yaw0, 0.0, 0.0, float(gyro[2]))
             return self._last
         if dt > c.max_gap:
-            self._t = t
+            self._t, self._velocity, self._last_stance_t = t, None, t     # a pause: the velocity from before it says nothing about now
             return self._last
         yaw = wrap(self._yaw0 + wrap(imu_yaw - self._imu_yaw0))
         rotation = rotation_rpy(roll, pitch, yaw)
