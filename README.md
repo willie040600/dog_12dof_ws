@@ -126,16 +126,22 @@ cd ~/dog_12dof_ws && source install/setup.bash && ros2 launch robot_dog_navigati
 終端 3，小隊視窗：
 
 ```bash
-cd ~/dog_12dof_ws && source install/setup.bash && ros2 run robot_dog_agent team
+cd ~/dog_12dof_ws && source install/setup.bash && export FASTDDS_BUILTIN_TRANSPORTS=UDPv4 && ros2 run robot_dog_agent team
 ```
 
+`FASTDDS_BUILTIN_TRANSPORTS=UDPv4` 要加：兩隻狗和相機在同一個程式裡時，預設的共享記憶體傳輸會讓深度影像變得很少，狗算出來的東西位置就不準（原因見 [robot_dog_agent/README.md](robot_dog_agent/README.md) 的「深度影像不足的原因」）。
+
 等時間軸出現「可以開始了」，輸入「幫我找洗衣機」：兩隻會分工、互相回報，找到後另一隻走過去會合，對話都顯示在視窗裡。
+搜完自己那幾個點的狗，會先走到不擋路的地方再等夥伴，免得堵住廚房前那條唯一的走道。
 也可以只叫一隻，例如「狗2 去廚房」。「全部停止」會讓兩隻都停下。細節見 [robot_dog_agent/README.md](robot_dog_agent/README.md) 的「兩隻狗一起找東西」
 和 [robot_dog_navigation/README.md](robot_dog_navigation/README.md) 的「兩隻狗」。
 
 ### 其他
 
-- **Gemini API key**：`gui`、`phone`、`chat`、`team` 都需要 Google AI Studio 的免費 key，申請和設定見 [robot_dog_agent/README.md](robot_dog_agent/README.md)。那裡也有能說的話、地點表和限制。
+- **AI 模型**：預設用雲端的 Gemini，`gui`、`phone`、`chat`、`team` 都需要 Google AI Studio 的免費 key，申請和設定見 [robot_dog_agent/README.md](robot_dog_agent/README.md)。那裡也有能說的話、地點表和限制。
+- **改用電腦上的本機模型**：四個指令都可以加 `--llm local`，改連電腦上的 llama-server（Ternary Bonsai 2.5 27B），不需要 key 和網路。
+  要先另外啟動 llama-server，模型約 7.8 GB，加上模擬器要一張 12 GB 的顯示卡，一張照片約 7～12 秒，比 Gemini 慢。
+  下載、啟動指令、實測結果和限制見 [robot_dog_agent/README.md](robot_dog_agent/README.md) 的「本機模型」。例如：`ros2 run robot_dog_agent team --llm local`。
 - **不開模擬器先看介面**：`gui`、`phone`、`chat`、`team` 都可以加 `--no-robot`，用假狗、沒有相機，也不用開 Nav2。
 - **RViz**：預設不開，比較省資源。想在地圖上點目標時，Nav2 指令後面加 `rviz:=true`，再在 RViz 按 **Nav2 Goal**。
 - **關閉**：每個終端機按 Ctrl+C。Nav2 關閉時的 `SIGKILL`、`Magick: abort due to signal 11` 訊息可以不用理會。
@@ -181,7 +187,7 @@ cd ~/dog_12dof_ws/robot_dog_agent && python3 -m pytest test -q
 | `robot_dog_description/` | 機器人模型、Isaac Sim 腳本、公寓場景、策略 | [README](robot_dog_description/README.md) |
 | `robot_dog_description/isaaclab/` | 用 Isaac Lab 訓練行走策略 | [README](robot_dog_description/isaaclab/README.md) |
 | `robot_dog_navigation/` | Nav2、SLAM / AMCL、地圖、評估腳本 | [README](robot_dog_navigation/README.md) |
-| `robot_dog_agent/` | 用中文下指令的 Gemini agent：終端機、視窗版、手機伺服器、兩隻狗小隊 | [README](robot_dog_agent/README.md) |
+| `robot_dog_agent/` | 用中文下指令的 AI agent（Gemini 或本機模型）：終端機、視窗版、手機伺服器、兩隻狗小隊 | [README](robot_dog_agent/README.md) |
 | `robot_dog_phone/` | Android 手機遙控 app（Kotlin + Jetpack Compose） | [README](robot_dog_phone/README.md) |
 | `docs/superpowers/` | 設計規格與實作計畫 | |
 
