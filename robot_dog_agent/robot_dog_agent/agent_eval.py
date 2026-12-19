@@ -1,13 +1,12 @@
 """Six spoken commands through Gemini and Nav2, judged with ground truth (spec 2026-11-10, 7).
 
-    ros2 run robot_dog_agent agent_eval [--model gemini-3.5-flash-lite]
-Needs GEMINI_API_KEY and a freshly started Isaac Sim + nav.launch.py in AMCL mode (the dog at the origin).
+    ros2 run robot_dog_agent agent_eval [--model gemini-3.5-flash-lite | --llm local]
+Needs GEMINI_API_KEY (not with --llm local) and a freshly started Isaac Sim + nav.launch.py in AMCL mode (the dog at the origin).
 Prints one [AGENT] line per sentence and [AGENT] PASS k/6; exit code 0 only when all six pass.
 """
 import argparse
 import functools
 import math
-import os
 import sys
 import time
 
@@ -49,10 +48,11 @@ class GroundTruth:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--model', default=chat.DEFAULT_MODEL, help='Gemini model id')
+    chat.add_llm_arguments(parser)
     args, _ = parser.parse_known_args(argv)
-    api_key = chat.usable_key(os.environ.get('GEMINI_API_KEY'))
-    if not api_key:
-        print(chat.BAD_KEY if os.environ.get('GEMINI_API_KEY', '').strip() else chat.NO_KEY)
+    api_key, problem = chat.api_key_for(args)
+    if problem:
+        print(problem)
         return 2
     say = functools.partial(print, flush=True)
     try:
@@ -69,7 +69,8 @@ def main(argv=None):
             say('[AGENT] FAIL: AMCL is not localized at the start')
             return 1
         watched = WatchedRobot(robot, truth.xy_yaw)
-        agent = chat.build_agent(watched, api_key, args.model, say=say, on_call=watched.on_call)
+        agent = chat.build_agent(watched, api_key, args.model, say=say, on_call=watched.on_call,
+                                 make_llm=chat.llm_factory(args, api_key))
         passed = run_cases(agent.ask, watched, truth.xy_yaw, truth.fell, say=say)
         return 0 if passed == len(CASES) else 1
     finally:

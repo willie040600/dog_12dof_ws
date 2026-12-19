@@ -66,3 +66,29 @@ def test_stand_near_stays_on_the_things_side_of_a_wall():
     # the dog in the master bedroom, the TV cabinet's front in the living room, a wall at y ~1.25 between them
     x, y, _ = places.stand_near(TRUTH, (-0.68, 0.81), (-1.5, 3.0))
     assert y < 1.2
+
+
+# --- a dog that waits must not stand in the way of the other one (2026-12-18) ---
+
+def test_a_dog_in_the_kitchen_aisle_cuts_the_way():
+    assert places.blocks_a_way(TRUTH, 2.5, -0.6)          # the one way between the two halves of the apartment
+    assert not places.blocks_a_way(TRUTH, -2.5, -0.3)     # the open west end of the living room
+    assert not places.blocks_a_way(TRUTH, 2.5, -0.6, radius=0.0)
+
+
+def test_waiting_spot_leaves_the_aisle_for_a_place_that_cuts_no_way():
+    x, y = places.waiting_spot(TRUTH, (2.5, -0.6))
+    assert places.check_target(TRUTH, x, y) is None and not places.blocks_a_way(TRUTH, x, y)
+    assert math.hypot(x - 2.5, y + 0.6) < 6.0             # not at the far end of the apartment
+
+
+def test_waiting_spot_keeps_away_from_the_points_still_to_visit():
+    ahead = [(p.x, p.y) for p in places.PLACES if p.id in ('living_room', 'entrance', 'second_bedroom')]
+    x, y = places.waiting_spot(TRUTH, (2.5, -0.6), keep_away=ahead)
+    assert all(math.hypot(x - ax, y - ay) >= places.KEEP_AWAY - 1e-9 for ax, ay in ahead)
+    assert not places.blocks_a_way(TRUTH, x, y)
+
+
+def test_waiting_spot_none_when_nothing_fits():
+    everywhere = [(float(x), float(y)) for x in range(-5, 10) for y in range(-4, 6)]
+    assert places.waiting_spot(TRUTH, (2.5, -0.6), keep_away=everywhere) is None

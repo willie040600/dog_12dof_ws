@@ -4,6 +4,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')   # before PyQt5 is imported: no window appears
 
 from PyQt5.QtWidgets import QApplication  # noqa: E402
@@ -92,3 +94,25 @@ def test_start_failure_messages():
     assert '狗2' in m and '定位' in m and 'no transform' in m
     m1 = team_app.start_failure(Nav2NotUp('x'), 'dog1')
     assert 'Nav2' in m1 and '狗1' in m1
+
+
+def test_main_with_a_local_model_needs_no_gemini_key(monkeypatch, tmp_path):
+    monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+    seen = {}
+    monkeypatch.setattr(team_app, 'create', lambda args, key: seen.update(llm=args.llm, key=key) or (_ for _ in ()).throw(
+        SystemExit(0)))
+    with pytest.raises(SystemExit):
+        team_app.main(['--no-robot', '--llm', 'local'])
+    assert seen == {'llm': 'local', 'key': None}
+
+
+def test_the_default_models_follow_the_llm_argument(monkeypatch, tmp_path):
+    made = []
+    monkeypatch.setattr(team_app.chat, 'make_client',
+                        lambda a, key, system, decls, **kw: made.append((a.llm, key, kw.keys())) or ScriptedLLM())
+    window, session, feeds = team_app.create(args(llm='local'), None, memory_path=str(tmp_path / 'o.json'))
+    try:
+        assert wait_idle(session)
+        assert made and all(m[0] == 'local' and m[1] is None and {'say', 'sleep'} <= set(m[2]) for m in made)
+    finally:
+        window.close()

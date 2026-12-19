@@ -118,3 +118,89 @@ def test_build_agent_hands_progress_to_a_callback():
     agent.toolbox.on_progress(1.234)
     agent.toolbox.on_progress(0.0)
     assert seen == [1.234, 0.0] and said == []
+
+
+# --- a local model instead of Gemini ---
+
+import argparse  # noqa: E402
+import io  # noqa: E402
+
+from robot_dog_agent.gemini import GeminiClient  # noqa: E402
+from robot_dog_agent.local_llm import LocalClient  # noqa: E402
+
+
+def llm_args(*argv):
+    parser = argparse.ArgumentParser()
+    chat.add_llm_arguments(parser)
+    parser.add_argument('--model', default=chat.DEFAULT_MODEL)
+    return parser.parse_args(list(argv))
+
+
+def test_gemini_stays_the_default():
+    args = llm_args()
+    assert args.llm == 'gemini' and args.local_url == chat.LOCAL_URL
+    client = chat.make_client(args, 'k', 'sys', [])
+    assert isinstance(client, GeminiClient) and client.api_key == 'k' and client.model == chat.DEFAULT_MODEL
+
+
+def test_the_vision_client_uses_the_vision_model():
+    args = argparse.Namespace(llm='gemini', model='a', vision_model='b')
+    assert chat.make_client(args, 'k', '', [], vision=True).model == 'b'
+    assert chat.make_client(args, 'k', '', []).model == 'a'
+
+
+def test_local_makes_a_local_client_for_the_chat_and_for_the_pictures():
+    args = llm_args('--llm', 'local', '--local-url', 'http://127.0.0.1:9999/v1')
+    for vision in (False, True):
+        client = chat.make_client(args, None, 'sys', [], vision=vision)
+        assert isinstance(client, LocalClient) and client.url == 'http://127.0.0.1:9999/v1/chat/completions'
+
+
+def test_make_client_hands_say_and_sleep_on():
+    said, slept = [], []
+    args = llm_args('--llm', 'local')
+    client = chat.make_client(args, None, '', [], say=said.append, sleep=slept.append)
+    assert client.say == said.append and client.sleep == slept.append
+
+
+def test_build_agent_takes_the_model_from_make_llm():
+    made = []
+
+    def make_llm(system, decls, say):
+        made.append((system, [d['name'] for d in decls]))
+        return LocalClient(chat.LOCAL_URL, 'bonsai', system, decls, say=say)
+    agent = chat.build_agent(FakeRobot(), None, None, make_llm=make_llm)
+    assert isinstance(agent.llm, LocalClient) and made and 'go_to_place' in made[0][1]
+
+
+def test_api_key_for_needs_no_key_with_a_local_model(monkeypatch):
+    monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+    assert chat.api_key_for(llm_args('--llm', 'local')) == (None, None)
+    key, problem = chat.api_key_for(llm_args())
+    assert key is None and problem == chat.NO_KEY
+    monkeypatch.setenv('GEMINI_API_KEY', 'my secret key')
+    key, problem = chat.api_key_for(llm_args())
+    assert key is None and problem == chat.BAD_KEY and 'secret' not in problem
+    monkeypatch.setenv('GEMINI_API_KEY', ' good-key \n')
+    assert chat.api_key_for(llm_args()) == ('good-key', None)
+
+
+def test_main_with_a_local_model_needs_no_gemini_key(monkeypatch, capsys):
+    monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+    monkeypatch.setattr('sys.stdin', io.StringIO('exit\n'))
+    assert chat.main(['--no-robot', '--llm', 'local']) == 0
+    assert 'GEMINI_API_KEY' not in capsys.readouterr().out
+
+
+def test_llm_factory_is_what_build_agent_takes():
+    args = llm_args('--llm', 'local')
+    agent = chat.build_agent(FakeRobot(), None, None, make_llm=chat.llm_factory(args, None))
+    assert isinstance(agent.llm, LocalClient)
+    gemini_args = llm_args()
+    agent = chat.build_agent(FakeRobot(), 'k', None, make_llm=chat.llm_factory(gemini_args, 'k'))
+    assert isinstance(agent.llm, GeminiClient) and agent.llm.model == chat.DEFAULT_MODEL
+
+
+def test_box_order_follows_the_model():
+    assert chat.box_order(llm_args()) == 'yxyx'                 # Gemini: [ymin, xmin, ymax, xmax]
+    assert chat.box_order(llm_args('--llm', 'local')) == 'xyxy'  # the Qwen family: [x1, y1, x2, y2]

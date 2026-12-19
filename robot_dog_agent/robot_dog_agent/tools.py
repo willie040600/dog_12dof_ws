@@ -337,6 +337,21 @@ class Toolbox:
                 on_point(place.id, 'not_here')
         return tally(status='not_found')
 
+    def step_aside(self, keep_away=()):
+        """Leave the spot where this dog stands when it cuts the way for the other dog (a dog that is done searching
+        waits in the kitchen aisle and the other one cannot pass): walk to the nearest spot that cuts no way and keeps
+        away from the points in keep_away. Returns a dict with 'status' ('ok' when it stays, else the walk's status or
+        'blocked' when there is no such spot) and 'moved'."""
+        here = self.robot.pose()
+        if not places.blocks_a_way(self.truth, here[0], here[1]):
+            return {'status': 'ok', 'moved': False}
+        spot = places.waiting_spot(self.truth, here, keep_away)
+        if spot is None:
+            return {'status': 'blocked', 'moved': False, 'reason': 'no spot to wait where it is out of the way',
+                    **pose_fields(here)}
+        went = self._navigate(here, (spot[0], spot[1], math.atan2(spot[1] - here[1], spot[0] - here[0])))
+        return {**went, 'moved': went['status'] == 'reached'}
+
     def _forget_objects(self, args, pose):
         self.eyes.memory.clear()
         return {'status': 'ok'}

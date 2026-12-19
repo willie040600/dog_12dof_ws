@@ -378,3 +378,40 @@ def test_find_canceled_on_the_way_to_it_keeps_the_whole_result(tmp_path):
     r = t.call('find_object', {'name': '洗衣機'})
     assert r['status'] == 'canceled' and r['object'] == 'obj_1' and r['found_at'] == 'start'
     assert {'x', 'y', 'yaw_deg'} <= set(r) or {'x', 'y'} <= set(r)
+
+
+# --- step_aside: a dog that is done leaves a spot where it is in the other dog's way (2026-12-18) ---
+
+def test_step_aside_leaves_the_kitchen_aisle():
+    robot = FakeRobot((2.5, -0.6, -math.pi / 2))
+    r = box(robot).step_aside()
+    assert r['status'] == 'reached' and r['moved'] is True
+    x, y, _ = robot.pose()
+    assert not places.blocks_a_way(TRUTH, x, y) and robot.goals == [robot.pose()]
+
+
+def test_step_aside_stays_where_it_cuts_no_way():
+    robot = FakeRobot((-2.5, -0.3, math.pi))
+    r = box(robot).step_aside()
+    assert r == {'status': 'ok', 'moved': False} and robot.goals == []
+
+
+def test_step_aside_keeps_away_from_the_points_still_to_visit():
+    robot = FakeRobot((2.5, -0.6, -math.pi / 2))
+    ahead = [(p.x, p.y) for p in places.PLACES if p.id in ('living_room', 'entrance')]
+    box(robot).step_aside(keep_away=ahead)
+    x, y, _ = robot.pose()
+    assert all(math.hypot(x - ax, y - ay) >= places.KEEP_AWAY - 1e-9 for ax, ay in ahead)
+
+
+def test_step_aside_with_no_room_stays_and_says_so():
+    robot = FakeRobot((2.5, -0.6, -math.pi / 2))
+    everywhere = [(float(x), float(y)) for x in range(-5, 10) for y in range(-4, 6)]
+    r = box(robot).step_aside(keep_away=everywhere)
+    assert r['status'] == 'blocked' and r['moved'] is False and robot.goals == []
+
+
+def test_step_aside_reports_a_walk_that_fails():
+    robot = FakeRobot((2.5, -0.6, -math.pi / 2), results=[NavResult('failed', 'no path', 1.0)])
+    r = box(robot).step_aside()
+    assert r['status'] == 'failed' and r['moved'] is False and len(robot.goals) == 1

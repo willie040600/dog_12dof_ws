@@ -12,10 +12,9 @@ from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import TransformException
 
 from robot_dog_agent.frames import to_rgb
-from robot_dog_agent.vision import Snapshot, depth_from_msg, transform_matrix
+from robot_dog_agent.vision import Snapshot, depth_from_msg, nearest_depth, transform_matrix
 
 DEPTHS_KEPT = 5       # recent depth images, to pair with a colour image of the same time
-PAIR_TOLERANCE = 0.05  # s between the stamps of a colour and a depth image that still make a pair
 
 
 class CameraFeed:
@@ -65,8 +64,8 @@ class CameraFeed:
         if frame is None or K is None or not depths:
             return None
         seconds = lambda s: s.sec + s.nanosec * 1e-9  # noqa: E731
-        gap, depth = min(((abs(seconds(s) - seconds(stamp)), d) for s, d in depths), key=lambda p: p[0])
-        if gap > PAIR_TOLERANCE:
+        depth = nearest_depth(seconds(stamp), [(seconds(s), d) for s, d in depths])
+        if depth is None:
             return None
         width, height, rgb, _ = frame
         if depth.shape != (height, width):

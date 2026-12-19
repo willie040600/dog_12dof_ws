@@ -115,3 +115,36 @@ def test_a_chair_seen_through_lands_on_the_chair():
     distance = box_depth(z['depth'], crop_pixels)
     x, y = pixel_to_map((pixels[0] + pixels[2]) / 2.0, (pixels[1] + pixels[3]) / 2.0, distance, z['K'], z['T'])
     assert 1.57 - 0.1 <= x <= 2.03 + 0.1 and -0.15 - 0.1 <= y <= 0.30 + 0.1   # DiningChair_1's footprint (USD)
+
+
+def test_xyxy_order_for_models_that_answer_x_first():
+    text = '[{"label": "沙發", "bbox_2d": [200, 100, 400, 300]}]'
+    assert parse_detections(text, order='xyxy') == [Detection('沙發', (100, 200, 300, 400))]
+    assert parse_detections(text) == []          # the default order reads box_2d only
+    both = '[{"label": "沙發", "box_2d": [200, 100, 400, 300]}]'
+    assert parse_detections(both, order='xyxy') == [Detection('沙發', (100, 200, 300, 400))]  # either key is read
+    prompt = detection_prompt('洗衣機', order='xyxy')
+    assert 'bbox_2d' in prompt and 'x1, y1, x2, y2' in prompt and 'ymin' not in prompt and '洗衣機' in prompt
+    assert 'bbox_2d' in detection_prompt(order='xyxy')
+    assert 'ymin' in detection_prompt() and 'x1' not in detection_prompt()
+
+
+# --- pairing a colour picture with a depth image ---
+
+def test_nearest_depth_picks_the_closest_stamp_within_the_tolerance():
+    from robot_dog_agent.vision import nearest_depth
+    depths = [(10.00, 'a'), (10.06, 'b'), (10.12, 'c')]
+    assert nearest_depth(10.07, depths, 0.25) == 'b'
+    assert nearest_depth(10.12, depths, 0.25) == 'c'
+    assert nearest_depth(10.30, depths, 0.25) == 'c'          # 0.18 s later than the newest depth: still a pair
+    assert nearest_depth(10.40, depths, 0.25) is None          # 0.28 s: too old
+    assert nearest_depth(9.80, depths, 0.25) == 'a'            # a depth image from slightly later also pairs
+    assert nearest_depth(1.0, [], 0.25) is None
+
+
+def test_the_depth_stamps_the_simulator_gives_pair_with_the_default_tolerance():
+    """Measured 2026-12-18 with both dogs' cameras: the newest depth image is 0.06-0.24 s older than the colour
+    image (0.0 only in 60% of the pictures), so 0.05 s failed 40% of the snapshots with a stream that was fine."""
+    from robot_dog_agent.vision import PAIR_TOLERANCE, nearest_depth
+    for lag in (0.0, 0.06, 0.12, 0.18, 0.24):
+        assert nearest_depth(100.0 + lag, [(100.0, 'depth')], PAIR_TOLERANCE) == 'depth', lag

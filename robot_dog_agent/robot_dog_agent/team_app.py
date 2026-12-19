@@ -14,7 +14,6 @@ import time
 
 from robot_dog_agent import chat, places, tools
 from robot_dog_agent.agent import Agent
-from robot_dog_agent.gemini import GeminiClient
 from robot_dog_agent.objects import MEMORY_PATH, ObjectMemory
 from robot_dog_agent.robot import FakeRobot, Nav2NotUp
 from robot_dog_agent.team import Dog, Event, Mission, TeamSession, interruptible_sleep
@@ -50,13 +49,13 @@ def team_instruction(key):
 
 def create(args, api_key, make_llm=None, memory_path=None):
     """(window, session, feeds to close at the end), with the dogs starting in the background. A QApplication must
-    exist. make_llm(system_instruction, declarations) -> model (default: a GeminiClient)."""
+    exist. make_llm(system_instruction, declarations) -> model (default: what --llm asks for, see chat.make_client)."""
     from robot_dog_agent.team_gui import TeamWindow
     session = TeamSession({}, {}, None, state='starting')
     log = lambda text, key=None: session.on_event(Event('log', key, None, text))  # noqa: E731
     stop_sleep = interruptible_sleep(session.stop_event)  # Stop ends a client's wait between retries
-    make_llm = make_llm or (lambda system, decls: GeminiClient(api_key, args.model, system, decls, say=log,
-                                                               sleep=stop_sleep))
+    make_llm = make_llm or (lambda system, decls: chat.make_client(args, api_key, system, decls, say=log,
+                                                                   sleep=stop_sleep))
     # --no-robot has no eyes: its memory goes to a scratch file, not the real dogs' memory
     memory = ObjectMemory(memory_path or (os.path.join(tempfile.gettempdir(), 'robot_dog_team_objects.json')
                                           if args.no_robot else MEMORY_PATH))
@@ -109,9 +108,10 @@ def create(args, api_key, make_llm=None, memory_path=None):
                 raise RuntimeError(start_failure(e, 'dog2')) from None
             eyes = {}
             for key, robot, cam in (('dog1', r1, cam1), ('dog2', r2, cam2)):
-                vision = GeminiClient(api_key, getattr(args, 'vision_model', chat.VISION_MODEL), '', [],
-                                      say=lambda text, k=key: log(text, k), sleep=stop_sleep)
-                eyes[key] = Eyes(lambda c=cam, r=robot: c.snapshot(r.tf_buffer), vision.ask_image, memory)
+                vision = chat.make_client(args, api_key, '', [], vision=True, say=lambda text, k=key: log(text, k),
+                                          sleep=stop_sleep)
+                eyes[key] = Eyes(lambda c=cam, r=robot: c.snapshot(r.tf_buffer), vision.ask_image, memory,
+                                  chat.box_order(args))
             return r1, r2, eyes
 
     window = TeamWindow(session, latest_frames=tuple(frames), latest_map=latest_map, latest_paths=tuple(paths),
@@ -163,10 +163,11 @@ def main(argv=None):
     parser.add_argument('--model', default=chat.DEFAULT_MODEL, help='Gemini model id')
     parser.add_argument('--vision-model', default=chat.VISION_MODEL, help='Gemini model id for the camera pictures')
     parser.add_argument('--no-robot', action='store_true', help='two stand-in robots: no ROS, no simulator, no camera')
+    chat.add_llm_arguments(parser)
     args, _ = parser.parse_known_args(argv)
-    api_key = chat.usable_key(os.environ.get('GEMINI_API_KEY'))
-    if not api_key:
-        print(chat.BAD_KEY if os.environ.get('GEMINI_API_KEY', '').strip() else chat.NO_KEY)
+    api_key, problem = chat.api_key_for(args)
+    if problem:
+        print(problem)
         return 2
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])

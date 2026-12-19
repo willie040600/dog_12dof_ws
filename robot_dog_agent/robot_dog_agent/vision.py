@@ -1,7 +1,8 @@
 """From a picture and its depth to things on the map (spec 2026-11-18, 4.1). numpy and OpenCV only: no ROS, no Qt.
 
 Camera optical frame: x right, y down, z along the optical axis; the depth image gives z in metres.
-Gemini's boxes are [ymin, xmin, ymax, xmax] scaled to 0-1000.
+Gemini's boxes are [ymin, xmin, ymax, xmax] scaled to 0-1000; a Qwen-based local model answers [x1, y1, x2, y2]
+(order='xyxy' below), also scaled to 0-1000. Detection boxes are always (ymin, xmin, ymax, xmax).
 """
 import json
 import re
@@ -32,12 +33,33 @@ one item per %s you can see, {"label": <short name in Traditional Chinese>, "box
 with the coordinates scaled to 0-1000. If there is none, answer []."""
 
 
-def detection_prompt(target=None):
-    return TARGET_PROMPT % (target, target) if target else PROMPT
+PAIR_TOLERANCE = 0.25  # s between the stamps of a colour and a depth image that still make a pair. The simulator stamps
+                       # them apart by whole steps of 0.06 s: measured (2026-12-18, both cameras), the newest depth
+                       # image was 0.0 s older in 60% of the pictures and up to 0.24 s in the rest. The dog stands
+                       # still while it looks, so a depth image this close shows the same view
 
 
-def parse_detections(text):
-    """The usable items of the first JSON array in the model's answer; anything malformed is dropped."""
+def nearest_depth(stamp, depths, tolerance=PAIR_TOLERANCE):
+    """The depth image of [(stamp in seconds, depth)] whose stamp is nearest to `stamp`, None when none is within
+    `tolerance` seconds."""
+    best = min(depths, key=lambda pair: abs(pair[0] - stamp), default=None)
+    return best[1] if best is not None and abs(best[0] - stamp) <= tolerance else None
+
+
+XYXY = {'box_2d': 'bbox_2d', '[ymin, xmin, ymax, xmax]': '[x1, y1, x2, y2]'}  # the words of the prompts that differ
+
+
+def detection_prompt(target=None, order='yxyx'):
+    prompt = TARGET_PROMPT % (target, target) if target else PROMPT
+    if order == 'xyxy':
+        for old, new in XYXY.items():
+            prompt = prompt.replace(old, new)
+    return prompt
+
+
+def parse_detections(text, order='yxyx'):
+    """The usable items of the first JSON array in the model's answer; anything malformed is dropped.
+    order: how the model writes a box, 'yxyx' or 'xyxy'; the Detections are always (ymin, xmin, ymax, xmax)."""
     match = re.search(r'\[.*\]', text, re.S)
     if not match:
         return []
@@ -49,10 +71,12 @@ def parse_detections(text):
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or not isinstance(item.get('label'), str) or not item['label'].strip():
             continue
-        box = item.get('box_2d')
+        box = item.get('box_2d', item.get('bbox_2d')) if order == 'xyxy' else item.get('box_2d')
         if not isinstance(box, list) or len(box) != 4 or not all(
                 isinstance(v, (int, float)) and not isinstance(v, bool) for v in box):
             continue
+        if order == 'xyxy':
+            box = [box[1], box[0], box[3], box[2]]
         ymin, xmin, ymax, xmax = (min(max(int(round(v)), 0), 1000) for v in box)
         if ymax > ymin and xmax > xmin:
             found.append(Detection(item['label'].strip(), (ymin, xmin, ymax, xmax)))

@@ -17,7 +17,6 @@ from PyQt5.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QLi
 
 from robot_dog_agent import chat, places
 from robot_dog_agent.eyes import Eyes
-from robot_dog_agent.gemini import GeminiClient
 from robot_dog_agent.objects import ObjectMemory
 from robot_dog_agent.map_view import load_saved_map
 from robot_dog_agent.map_widget import MapWidget
@@ -226,15 +225,16 @@ def create(args, api_key):
         feeds, make_robot, hint = [camera, maps], Nav2Robot, NO_CAMERA
         latest_frame, latest_map, latest_path = camera.latest, maps.latest_map, maps.latest_path
         memory = ObjectMemory()
-        vision = GeminiClient(api_key, getattr(args, 'vision_model', chat.VISION_MODEL), '', [],
-                              say=lambda text: session.on_event('log', text))
-        make_eyes = lambda robot: Eyes(lambda: camera.snapshot(robot.tf_buffer), vision.ask_image, memory)  # noqa: E731
+        vision = chat.make_client(args, api_key, '', [], vision=True, say=lambda text: session.on_event('log', text))
+        make_eyes = lambda robot: Eyes(lambda: camera.snapshot(robot.tf_buffer), vision.ask_image, memory,  # noqa: E731
+                                  chat.box_order(args))
     window = MainWindow(session, latest_frame=latest_frame, no_camera_text=hint, latest_map=latest_map,
                         latest_path=latest_path, objects=memory and (lambda: [(i.name, i.x, i.y) for i in memory.items]),
                         can_survey=memory is not None)
     session.on_event = window.events.emit
     session.start(make_robot, lambda robot, **callbacks: chat.build_agent(
-        robot, api_key, args.model, eyes=make_eyes(robot) if make_eyes else None, **callbacks))
+        robot, api_key, args.model, eyes=make_eyes(robot) if make_eyes else None,
+        make_llm=chat.llm_factory(args, api_key), **callbacks))
     return window, session, feeds
 
 
@@ -243,10 +243,11 @@ def main(argv=None):
     parser.add_argument('--model', default=chat.DEFAULT_MODEL, help='Gemini model id')
     parser.add_argument('--vision-model', default=chat.VISION_MODEL, help='Gemini model id for the camera pictures')
     parser.add_argument('--no-robot', action='store_true', help='a stand-in robot: no ROS, no simulator, no camera')
+    chat.add_llm_arguments(parser)
     args, _ = parser.parse_known_args(argv)
-    api_key = chat.usable_key(os.environ.get('GEMINI_API_KEY'))
-    if not api_key:
-        print(chat.BAD_KEY if os.environ.get('GEMINI_API_KEY', '').strip() else chat.NO_KEY)
+    api_key, problem = chat.api_key_for(args)
+    if problem:
+        print(problem)
         return 2
     app = QApplication.instance() or QApplication(sys.argv[:1])
     window, session, feeds = create(args, api_key)

@@ -6,7 +6,10 @@ facing +x, with +y to its left.
 import math
 from collections import namedtuple
 
-from robot_dog_navigation.map_check import to_cell
+import numpy as np
+from scipy import ndimage
+
+from robot_dog_navigation.map_check import reachable_free, to_cell
 from robot_dog_navigation.nav_goals import clearance, load_truth, reachable
 
 Place = namedtuple('Place', 'id name x y yaw')  # yaw in rad
@@ -22,6 +25,10 @@ PLACES = (
     Place('bathroom_door', '浴室門口（門外，面向浴室）', 3.6, -0.5, 0.0),
 )
 MIN_CLEARANCE = 0.30         # m; half the body's diagonal is 0.27 m
+BLOCK_RADIUS = 0.6           # m; a parked dog as the other dog plans around it: its 0.30 m disc plus the 0.30 m body
+KEEP_AWAY = 1.0              # m; a parked dog stays this far from the points the other dog still has to visit
+WAIT_CLEARANCE = 0.45        # m; a parked dog stands this far from the furniture
+WAIT_STEP = 0.25             # m; spacing of the spots tried when a dog looks for a place to park
 APARTMENT_OFFSET = (3.5, 1.8)  # apartment coordinates = world + this (robot_dog_sim.apartment.SPAWN_XY)
 
 
@@ -118,3 +125,37 @@ def stand_near(truth, target, robot_xy):
         return None
     _, x, y = best
     return x, y, math.atan2(target[1] - y, target[0] - x)
+
+
+def blocks_a_way(truth, x, y, radius=BLOCK_RADIUS):
+    """True when a dog parked at (x, y), taken as a disc of this radius, cuts the apartment so that the named places
+    outside the disc no longer all connect (the kitchen aisle is the one way between the two halves)."""
+    grid, res, origin = truth
+    free = (grid == 0) & (ndimage.distance_transform_edt(grid != 100) * res >= MIN_CLEARANCE - 1e-9)
+    rows, cols = np.mgrid[0:grid.shape[0], 0:grid.shape[1]]
+    inside = (origin[0] + (cols + 0.5) * res - x) ** 2 + (origin[1] + (rows + 0.5) * res - y) ** 2 < radius ** 2
+    labels, _ = ndimage.label(free & ~inside)
+    groups = set()
+    for p in PLACES:
+        if math.hypot(p.x - x, p.y - y) < radius:
+            continue
+        r, c = to_cell(res, origin, p.x, p.y)
+        groups.add(int(labels[r, c]))
+    return len(groups) > 1 or 0 in groups
+
+
+def waiting_spot(truth, near, keep_away=()):
+    """(x, y) of the spot nearest to the point `near` where a dog can park without cutting the apartment in two, with
+    room around it and KEEP_AWAY from every point of keep_away; None when there is no such spot."""
+    grid, res, origin = truth
+    room = reachable_free(truth) & (ndimage.distance_transform_edt(grid != 100) * res >= WAIT_CLEARANCE)
+    spots = []
+    for x in np.arange(origin[0], origin[0] + grid.shape[1] * res, WAIT_STEP):
+        for y in np.arange(origin[1], origin[1] + grid.shape[0] * res, WAIT_STEP):
+            r, c = to_cell(res, origin, x, y)
+            if 0 <= r < grid.shape[0] and 0 <= c < grid.shape[1] and room[r, c]:
+                spots.append((math.hypot(x - near[0], y - near[1]), float(x), float(y)))
+    for _, x, y in sorted(spots):
+        if all(math.hypot(x - ax, y - ay) >= KEEP_AWAY - 1e-9 for ax, ay in keep_away) and not blocks_a_way(truth, x, y):
+            return x, y
+    return None

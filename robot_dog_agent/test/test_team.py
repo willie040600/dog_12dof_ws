@@ -563,3 +563,64 @@ def test_session_progress_keeps_the_activity(tmp_path):
     assert events[-1] == Event('state', 'dog2', None, '走向狗1，剩 1.2 m')
     s.progress('dog2', 0.0)  # no path yet: nothing to add
     assert events[-1] == Event('state', 'dog2', None, '走向狗1，剩 1.2 m')
+
+
+# --- a dog that is done waits where it is out of the other one's way (2026-12-18) ---
+
+END_IN_KITCHEN = (['start', 'living_room', 'entrance', 'kitchen'],      # dog 1's last point, the kitchen, is the aisle
+                  ['master_bedroom', 'second_bedroom', 'dining_table', 'bathroom_door'])
+
+
+def test_a_dog_that_is_done_leaves_the_kitchen_aisle(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, llm1=AutoLLM(END_IN_KITCHEN), on_look2=lambda n: time.sleep(0.01))
+    m.run('幫我找腳踏車')
+    x, y, _ = d1.robot.pose()
+    assert not places.blocks_a_way(TRUTH, x, y)
+    assert any(math.hypot(g[0] - 2.5, g[1] + 0.6) < 1e-6 for g in d1.robot.goals)   # it did go to the kitchen first
+    assert '等待夥伴' in states(events, 'dog1')
+
+
+def test_the_dog_that_is_done_stays_when_it_blocks_nothing(tmp_path):
+    split = (['master_bedroom', 'living_room', 'entrance', 'start'], ['second_bedroom', 'dining_table', 'kitchen', 'bathroom_door'])
+    m, d1, d2, _, events = team(tmp_path, llm1=AutoLLM(split), on_look2=lambda n: time.sleep(0.01))
+    d1.robot.goals.clear()
+    m.run('幫我找腳踏車')
+    last = d1.robot.goals[-1]
+    assert d1.robot.pose() == last                       # no walk after the last point of its list
+
+
+def test_the_dog_that_is_done_keeps_away_from_the_partners_points_still_to_visit(tmp_path):
+    asked, aside_done = [], threading.Event()
+    m, d1, d2, _, events = team(tmp_path, llm1=AutoLLM(END_IN_KITCHEN),
+                                on_look2=lambda n: aside_done.wait(2.0))      # dog 2 has not finished a point yet
+    real = d1.toolbox.step_aside
+
+    def spy(keep_away=()):
+        asked.append(sorted(keep_away))
+        try:
+            return real(keep_away=keep_away)
+        finally:
+            aside_done.set()
+    d1.toolbox.step_aside = spy
+    m.run('幫我找腳踏車')
+    points2 = sorted((p.x, p.y) for p in places.PLACES if p.id in END_IN_KITCHEN[1])
+    assert asked == [points2]
+
+
+def test_a_failing_step_aside_does_not_break_the_mission(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, llm1=AutoLLM(END_IN_KITCHEN), on_look2=lambda n: time.sleep(0.01))
+
+    def broken(keep_away=()):
+        raise RuntimeError('no pose')
+    d1.toolbox.step_aside = broken
+    m.run('幫我找腳踏車')
+    assert any(e.kind == 'say' and e.listener == 'you' and '查過' in e.text for e in events)
+
+
+def test_nobody_steps_aside_when_the_thing_was_found(tmp_path):
+    m, d1, d2, _, events = team(tmp_path, llm1=AutoLLM(END_IN_KITCHEN), sight1={'kitchen': [WASHER]},
+                                on_look2=lambda n: time.sleep(0.02))   # dog 1 finds it long before dog 2 is done
+    asked = []
+    d1.toolbox.step_aside = d2.toolbox.step_aside = lambda keep_away=(): asked.append(1)
+    m.run('幫我找洗衣機')
+    assert asked == []

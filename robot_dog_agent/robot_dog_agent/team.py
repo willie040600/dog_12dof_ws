@@ -311,6 +311,7 @@ class Mission:
         """(found or None, results by dog key, key of the dog that finished last)."""
         found, results, order, lock = [], {}, [], threading.Lock()
         caps = self.photo_caps(split)
+        visited = {'dog1': set(), 'dog2': set()}   # the points each dog is done with, found or not
 
         def other_found(dog):
             return self._stopped or (found and found[0].key != dog.key)
@@ -319,6 +320,8 @@ class Mission:
             partner = self._partner(dog)
 
             def on_point(point_id, outcome):
+                with lock:
+                    visited[dog.key].add(point_id)
                 if outcome == 'found':
                     with lock:
                         if not found:
@@ -345,6 +348,7 @@ class Mission:
                 order.append(dog.key)
                 first_done = len(order) == 1
             if first_done and not found and not self._stopped:
+                self._step_aside(dog, [places.find_place(p) for p in split[partner.key] if p not in visited[partner.key]])
                 self._state(dog, '等待夥伴')
         threads = [threading.Thread(target=one, args=(d,), daemon=True) for d in self.dogs.values()]
         for t in threads:
@@ -360,6 +364,16 @@ class Mission:
         r = results[finder.key]
         beside = r.get('status') == 'reached'  # the walk next to it may fail (no room, Nav2) after it was seen
         return (finder, r.get('name', target), r.get('object_x'), r.get('object_y'), beside), results, order[-1]
+
+    def _step_aside(self, dog, partner_points):
+        """A dog that is done waits for the other one; the other one may need the way it stands in (the kitchen aisle is
+        the only one between the two halves of the apartment), so it first walks to a spot that is out of the way
+        and away from the points its partner still has to visit. Never fails the search: staying put is allowed."""
+        try:
+            self._state(dog, '讓開通道')
+            dog.toolbox.step_aside(keep_away=[(p.x, p.y) for p in partner_points])
+        except Exception as e:  # e.g. the dog lost its pose
+            self._log('%s沒能讓開通道：%s' % (dog.name, str(e) or type(e).__name__), dog.key)
 
     def _meet(self, target, finder, name, x, y, beside):
         partner = self._partner(finder)

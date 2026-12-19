@@ -47,7 +47,6 @@ def create(args, api_key, code, echo=None):
 
         from robot_dog_agent.camera_feed import CameraFeed
         from robot_dog_agent.eyes import Eyes
-        from robot_dog_agent.gemini import GeminiClient
         from robot_dog_agent.map_feed import MapFeed
         from robot_dog_agent.nav2_robot import Nav2Robot
         from robot_dog_agent.objects import ObjectMemory
@@ -57,9 +56,9 @@ def create(args, api_key, code, echo=None):
         feeds, make_robot = [camera, maps], Nav2Robot
         latest_frame, latest_map, latest_path = camera.latest, maps.latest_map, maps.latest_path
         memory = ObjectMemory()
-        vision = GeminiClient(api_key, getattr(args, 'vision_model', chat.VISION_MODEL), '', [],
-                              say=lambda text: session.on_event('log', text))
-        make_eyes = lambda robot: Eyes(lambda: camera.snapshot(robot.tf_buffer), vision.ask_image, memory)  # noqa: E731
+        vision = chat.make_client(args, api_key, '', [], vision=True, say=lambda text: session.on_event('log', text))
+        make_eyes = lambda robot: Eyes(lambda: camera.snapshot(robot.tf_buffer), vision.ask_image, memory,  # noqa: E731
+                                  chat.box_order(args))
     objects = None if memory is None else (lambda: [(i.name, i.x, i.y) for i in memory.items])
     sources = Sources(latest_frame=latest_frame, latest_map=latest_map, latest_path=latest_path, objects=objects,
                       can_survey=memory is not None)
@@ -77,7 +76,8 @@ def create(args, api_key, code, echo=None):
     session.on_event = on_event
     server.start()
     session.start(make_robot, lambda robot, **callbacks: chat.build_agent(
-        robot, api_key, args.model, eyes=make_eyes(robot) if make_eyes else None, **callbacks))
+        robot, api_key, args.model, eyes=make_eyes(robot) if make_eyes else None,
+        make_llm=chat.llm_factory(args, api_key), **callbacks))
     return server, session, feeds
 
 
@@ -93,10 +93,11 @@ def main(argv=None):
     parser.add_argument('--vision-model', default=chat.VISION_MODEL, help='Gemini model id for the camera pictures')
     parser.add_argument('--no-robot', action='store_true', help='a stand-in robot: no ROS, no simulator, no camera')
     parser.add_argument('--new-code', action='store_true', help='make a new pairing code (phones must enter it again)')
+    chat.add_llm_arguments(parser)
     args, _ = parser.parse_known_args(argv)
-    api_key = chat.usable_key(os.environ.get('GEMINI_API_KEY'))
-    if not api_key:
-        print(chat.BAD_KEY if os.environ.get('GEMINI_API_KEY', '').strip() else chat.NO_KEY)
+    api_key, problem = chat.api_key_for(args)
+    if problem:
+        print(problem)
         return 2
     code = load_or_create(new=args.new_code)
     try:
