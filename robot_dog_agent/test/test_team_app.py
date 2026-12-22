@@ -116,3 +116,19 @@ def test_the_default_models_follow_the_llm_argument(monkeypatch, tmp_path):
         assert made and all(m[0] == 'local' and m[1] is None and {'say', 'sleep'} <= set(m[2]) for m in made)
     finally:
         window.close()
+
+
+def test_the_dogs_choose_where_to_look_unless_search_is_fixed(tmp_path):
+    for given, chooses in (({}, True), ({'search': 'auto'}, True), ({'search': 'fixed'}, False)):
+        window, session, _ = team_app.create(args(**given), 'k', make_llm=lambda system, tools: ScriptedLLM(),
+                                             memory_path=str(tmp_path / 'o.json'))
+        try:
+            assert wait_idle(session)
+            mission = session.new_mission(lambda event: None)
+            boxes = [d.toolbox for d in mission.dogs.values()]
+            assert all((made.make_planner is not None) == chooses for made in [mission] + boxes), given
+            if chooses:
+                planner = mission.make_planner()  # from the map of the window, for both dogs
+                assert planner.next_view('dog1', (0.0, 0.0, 0.0)) and planner.next_view('dog2', (-1.5, 2.0, 0.0))
+        finally:
+            window.close()

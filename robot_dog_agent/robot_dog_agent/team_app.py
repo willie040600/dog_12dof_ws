@@ -1,6 +1,6 @@
 """Two dogs that search together, in the team window (spec 2026-12-05).
 
-    ros2 run robot_dog_agent team [--model …] [--vision-model …] [--no-robot]
+    ros2 run robot_dog_agent team [--model …] [--vision-model …] [--search auto|fixed] [--no-robot]
 Needs GEMINI_API_KEY, the simulator with --dogs 2 and nav.launch.py dogs:=2 (unless --no-robot).
 Run it instead of gui or phone, not with them: they would all drive Nav2.
 """
@@ -132,7 +132,8 @@ def create(args, api_key, make_llm=None, memory_path=None):
         agents, dogs = {}, {}
         for key, robot in robots.items():
             box = tools.Toolbox(robot, truth, eyes=eyes.get(key),
-                                on_progress=lambda distance, k=key: session.progress(k, distance))
+                                on_progress=lambda distance, k=key: session.progress(k, distance),
+                                make_planner=chat.planner_for(args, latest_map))
             with_eyes = key in eyes
 
             def on_call(call, result, k=key):
@@ -150,7 +151,9 @@ def create(args, api_key, make_llm=None, memory_path=None):
                 extractor.reset()
             return answer.strip('「」"\'。 ') or None
         session.robots, session.agents = robots, agents
-        session.new_mission = lambda emit: Mission(dogs['dog1'], dogs['dog2'], memory, truth, emit, extract)
+        plan_both = chat.planner_for(args, latest_map, dogs=('dog1', 'dog2'))
+        session.new_mission = lambda emit: Mission(dogs['dog1'], dogs['dog2'], memory, truth, emit, extract,
+                                                   make_planner=plan_both)
         log(READY)  # before idle: whoever waits for idle finds the line there
         session.set_state('idle')
     threading.Thread(target=start, daemon=True).start()
@@ -164,6 +167,7 @@ def main(argv=None):
     parser.add_argument('--vision-model', default=chat.VISION_MODEL, help='Gemini model id for the camera pictures')
     parser.add_argument('--no-robot', action='store_true', help='two stand-in robots: no ROS, no simulator, no camera')
     chat.add_llm_arguments(parser)
+    chat.add_search_argument(parser)
     args, _ = parser.parse_known_args(argv)
     api_key, problem = chat.api_key_for(args)
     if problem:

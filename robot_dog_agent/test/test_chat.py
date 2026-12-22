@@ -1,6 +1,9 @@
+import argparse
+
 from robot_dog_agent import chat
 from robot_dog_agent.agent import Agent, Call
 from robot_dog_agent.gemini import GeminiError
+from robot_dog_agent.map_view import load_saved_map
 from robot_dog_agent.robot import FakeRobot
 
 
@@ -122,7 +125,6 @@ def test_build_agent_hands_progress_to_a_callback():
 
 # --- a local model instead of Gemini ---
 
-import argparse  # noqa: E402
 import io  # noqa: E402
 
 from robot_dog_agent.gemini import GeminiClient  # noqa: E402
@@ -204,3 +206,21 @@ def test_llm_factory_is_what_build_agent_takes():
 def test_box_order_follows_the_model():
     assert chat.box_order(llm_args()) == 'yxyx'                 # Gemini: [ymin, xmin, ymax, xmax]
     assert chat.box_order(llm_args('--llm', 'local')) == 'xyxy'  # the Qwen family: [x1, y1, x2, y2]
+
+
+def test_search_argument():
+    parser = argparse.ArgumentParser()
+    chat.add_search_argument(parser)
+    assert parser.parse_args([]).search == 'auto' and parser.parse_args(['--search', 'fixed']).search == 'fixed'
+    maps = [None]
+    make = chat.planner_for(parser.parse_args([]), lambda: maps[0])
+    assert make() is None
+    maps[0] = load_saved_map() + (1,)
+    assert make().next_view('dog1', (0.0, 0.0, 0.0))
+    assert chat.planner_for(parser.parse_args(['--search', 'fixed']), lambda: maps[0]) is None
+
+
+def test_build_agent_passes_the_planner_on():
+    make = lambda: None  # noqa: E731
+    agent = chat.build_agent(FakeRobot(), None, 'm', make_llm=lambda system, decls, say: None, make_planner=make)
+    assert agent.toolbox.make_planner is make

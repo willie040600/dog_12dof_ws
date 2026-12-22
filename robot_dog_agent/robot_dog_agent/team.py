@@ -1,9 +1,11 @@
 """Two dogs search together (spec 2026-12-05, 3 and 4). Plain Python: robots, toolboxes and models come in.
 
-A mission: the dogs' models agree on a split (propose / accept or counter once), the program walks both through
-their observation points and posts a template line after each, the first to find the thing tells the other, which
-walks over to meet it, and the finder tells the person. The models only talk at those moments, and only through
-tool calls whose `message` is what the timeline shows (team_tools); everything else falls back to plain defaults.
+A mission: both dogs walk to wherever there is most left to see and share what they have looked at, so nobody splits
+the apartment beforehand (viewpoints.ViewPlanner, spec 2026-12-22); the first to find the thing tells the other, which
+walks over to meet it, and the finder tells the person. Without a planner (--search fixed, or no map yet) the dogs'
+models first agree on a split of the preset places (propose / accept or counter once). The models only talk at those
+moments, and only through tool calls whose `message` is what the timeline shows (team_tools); everything else falls
+back to plain defaults.
 """
 import json
 import math
@@ -13,8 +15,10 @@ import time
 from collections import namedtuple
 
 from robot_dog_agent import places
+from robot_dog_agent.budget import Budget
 from robot_dog_agent.team_tools import (check_split, default_split, found_facts, meeting_spot, short_name,
                                         split_facts)
+from robot_dog_agent.tools import NO_MAP
 
 Event = namedtuple('Event', 'kind speaker listener text')  # kind: user / say / log / state / zones / target
 Dog = namedtuple('Dog', 'key name robot toolbox llm')       # key 'dog1' | 'dog2', name '狗1' | '狗2'
@@ -37,20 +41,6 @@ def route(text):
     return 'dog1', text
 
 
-class Budget:
-    def __init__(self, limit=MAX_REQUESTS):
-        self.limit, self.used = limit, 0
-        self._lock = threading.Lock()
-
-    def spend(self):
-        """True when one more request may go out (and counts it)."""
-        with self._lock:
-            if self.used >= self.limit:
-                return False
-            self.used += 1
-            return True
-
-
 class Stopped(BaseException):
     """The user pressed Stop. A BaseException, so the handlers of model and tool errors let it through."""
 
@@ -64,11 +54,14 @@ def interruptible_sleep(event):
 
 
 class Mission:
-    def __init__(self, dog1, dog2, memory, truth, emit, extract_target, budget=None, clock=time.monotonic):
+    def __init__(self, dog1, dog2, memory, truth, emit, extract_target, budget=None, clock=time.monotonic,
+                 make_planner=None):
+        """make_planner() -> a new viewpoints.ViewPlanner for 'dog1' and 'dog2', or None while there is no map."""
         self.dogs = {'dog1': dog1, 'dog2': dog2}
         self.memory, self.truth, self.emit, self.extract_target = memory, truth, emit, extract_target
-        self.budget = budget or Budget()
+        self.budget = budget or Budget(MAX_REQUESTS)
         self.clock = clock
+        self.make_planner = make_planner
         self.zones = {}
         self.photos_left = MAX_PHOTOS
         self._stopped = False
@@ -180,8 +173,11 @@ class Mission:
             return
         found = self._from_memory(target)
         if found is None:
-            split = self._split(target)
-            found, results, last = self._search(target, split)
+            planner = self.make_planner() if self.make_planner else None
+            if self.make_planner and planner is None:
+                self._log(NO_MAP)
+            split = self._split(target) if planner is None else None
+            found, results, last = self._search(target, split, planner)
             if found is None:
                 self._summary_not_found(target, results, last)
                 return
@@ -307,40 +303,28 @@ class Mission:
         cap1 = left * n1 // max(n1 + n2, 1)
         return {'dog1': cap1, 'dog2': left - cap1}
 
-    def _search(self, target, split):
-        """(found or None, results by dog key, key of the dog that finished last)."""
+    def _search(self, target, split, planner=None):
+        """(found or None, results by dog key, key of the dog that finished last). The dogs go where the planner sends
+        them, or without one each through its own points of the split."""
         found, results, order, lock = [], {}, [], threading.Lock()
-        caps = self.photo_caps(split)
-        visited = {'dog1': set(), 'dog2': set()}   # the points each dog is done with, found or not
 
         def other_found(dog):
             return self._stopped or (found and found[0].key != dog.key)
 
+        def on_found(dog):
+            with lock:
+                if not found:
+                    found.append(dog)
+                    self._partner(dog).robot.cancel()  # stop its walk or turn now, not after the next point
+        if planner is None:
+            look_for, still_to_visit = self._point_search(target, split, other_found, on_found)
+        else:
+            look_for, still_to_visit = self._view_search(target, planner, other_found, on_found)
+
         def one(dog):
-            partner = self._partner(dog)
-
-            def on_point(point_id, outcome):
-                with lock:
-                    visited[dog.key].add(point_id)
-                if outcome == 'found':
-                    with lock:
-                        if not found:
-                            found.append(dog)
-                            partner.robot.cancel()  # stop its walk or turn now, not after the next point
-                    return
-                if other_found(dog):
-                    return
-                line = '%s沒有。' if outcome == 'not_here' else '%s走不到，跳過。'
-                self._say(dog.key, partner.key, line % short_name(point_id))
             self._state(dog, '搜尋 %s' % target)
-
-            def on_look(point_id, n):
-                if not other_found(dog):
-                    self._state(dog, '搜尋 %s：%s（第 %d 張照片）' % (target, short_name(point_id), n))
             try:
-                results[dog.key] = dog.toolbox.search(target, split[dog.key], should_stop=lambda: other_found(dog),
-                                                      on_point=on_point, looks_per_point=LOOKS_PER_POINT,
-                                                      max_looks=caps[dog.key], on_look=on_look)
+                results[dog.key] = look_for(dog)
             except Exception as e:  # e.g. the dog lost its pose: its points were not searched
                 results[dog.key] = {'status': 'error', 'reason': str(e) or type(e).__name__, 'checked': [],
                                     'unreachable': []}
@@ -348,8 +332,10 @@ class Mission:
                 order.append(dog.key)
                 first_done = len(order) == 1
             if first_done and not found and not self._stopped:
-                self._step_aside(dog, [places.find_place(p) for p in split[partner.key] if p not in visited[partner.key]])
+                self._step_aside(dog, still_to_visit(self._partner(dog)))
                 self._state(dog, '等待夥伴')
+            if planner is not None:  # only now: until it is out of the way the partner may be waiting for it
+                planner.finish(dog.key)
         threads = [threading.Thread(target=one, args=(d,), daemon=True) for d in self.dogs.values()]
         for t in threads:
             t.start()
@@ -365,13 +351,77 @@ class Mission:
         beside = r.get('status') == 'reached'  # the walk next to it may fail (no room, Nav2) after it was seen
         return (finder, r.get('name', target), r.get('object_x'), r.get('object_y'), beside), results, order[-1]
 
-    def _step_aside(self, dog, partner_points):
+    def _point_search(self, target, split, other_found, on_found):
+        """(look_for(dog) -> its result, still_to_visit(dog) -> [(x, y)]) for a search from the preset places."""
+        caps = self.photo_caps(split)
+        visited = {'dog1': set(), 'dog2': set()}   # the points each dog is done with, found or not
+
+        def look_for(dog):
+            partner = self._partner(dog)
+
+            def on_point(point_id, outcome):
+                visited[dog.key].add(point_id)
+                if outcome == 'found':
+                    return on_found(dog)
+                if other_found(dog):
+                    return
+                line = '%s沒有。' if outcome == 'not_here' else '%s走不到，跳過。'
+                self._say(dog.key, partner.key, line % short_name(point_id))
+
+            def on_look(point_id, n):
+                if not other_found(dog):
+                    self._state(dog, '搜尋 %s：%s（第 %d 張照片）' % (target, short_name(point_id), n))
+            return dog.toolbox.search(target, split[dog.key], should_stop=lambda: other_found(dog), on_point=on_point,
+                                      looks_per_point=LOOKS_PER_POINT, max_looks=caps[dog.key], on_look=on_look)
+
+        def still_to_visit(dog):
+            return [(p.x, p.y) for p in map(places.find_place, split[dog.key]) if p.id not in visited[dog.key]]
+        return look_for, still_to_visit
+
+    def _view_search(self, target, planner, other_found, on_found):
+        """The same two functions for a search from the views the planner chooses."""
+        photos = Budget(max(self.photos_left, 0))
+        going = {}  # the named place near each dog's view, to say so only when that changes
+
+        def look_for(dog):
+            partner = self._partner(dog)
+
+            def partner_pose():
+                try:
+                    return partner.robot.pose(wait=0)
+                except RuntimeError:  # it lost its pose: Nav2 still keeps this dog clear of it
+                    return None
+
+            def on_view(place_id):
+                if other_found(dog):
+                    return
+                if place_id is None:
+                    return self._state(dog, '等%s讓開' % partner.name)
+                self._state(dog, '搜尋 %s：去%s' % (target, places.around(place_id)))
+                if going.get(dog.key) != place_id:
+                    line = '還沒看到，我換去看%s。' if dog.key in going else '我先去看%s。'
+                    going[dog.key] = place_id
+                    self._say(dog.key, partner.key, line % places.around(place_id))
+
+            def on_look(place_id, n):
+                if not other_found(dog):
+                    self._state(dog, '搜尋 %s：%s（第 %d 張照片）' % (target, places.around(place_id), n))
+            return dog.toolbox.explore(target, planner, photos, key=dog.key, partner=partner_pose,
+                                       should_stop=lambda: other_found(dog), on_view=on_view, on_look=on_look,
+                                       on_found=lambda: on_found(dog))
+
+        def still_to_visit(dog):
+            spot = planner.claimed(dog.key)
+            return [spot] if spot else []
+        return look_for, still_to_visit
+
+    def _step_aside(self, dog, partner_spots):
         """A dog that is done waits for the other one; the other one may need the way it stands in (the kitchen aisle is
         the only one between the two halves of the apartment), so it first walks to a spot that is out of the way
-        and away from the points its partner still has to visit. Never fails the search: staying put is allowed."""
+        and away from the spots (x, y) its partner still has to visit. Never fails the search: staying put is allowed."""
         try:
             self._state(dog, '讓開通道')
-            dog.toolbox.step_aside(keep_away=[(p.x, p.y) for p in partner_points])
+            dog.toolbox.step_aside(keep_away=partner_spots)
         except Exception as e:  # e.g. the dog lost its pose
             self._log('%s沒能讓開通道：%s' % (dog.name, str(e) or type(e).__name__), dog.key)
 
@@ -437,17 +487,29 @@ class Mission:
 
     def _summary_not_found(self, target, results, last):
         dog = self.dogs[last]
-        checked = [p for r in results.values() for p in r.get('checked', [])]
-        unreachable = [p for r in results.values() for p in r.get('unreachable', [])]
         failed = {key: r.get('reason') or r.get('status') for key, r in results.items()
                   if r.get('status') in ('error', 'canceled')}
-        facts = '（查過：%s；走不到：%s' % ('、'.join(short_name(p) for p in checked) or '無',
-                                     '、'.join(short_name(p) for p in unreachable) or '無')
+        checked = list(dict.fromkeys(p for r in results.values() for p in r['checked']))
+        views = [r for r in results.values() if 'out_of_photos' in r]  # results of Toolbox.explore
+        out_of_photos = any(r['out_of_photos'] for r in views)
+        if views:
+            facts = '（拍了 %d 張照片，看過：%s；走不到的位置 %d 個' % (
+                sum(r['looks'] for r in views), '、'.join(map(places.around, checked)) or '無', sum(r['unreachable'] for r in views))
+        else:
+            facts = '（查過：%s；走不到：%s' % ('、'.join(map(short_name, checked)) or '無', '、'.join(
+                short_name(p) for r in results.values() for p in r['unreachable']) or '無')
         facts += ''.join('；%s沒辦法搜尋：%s' % (NAMES[key], why) for key, why in failed.items()) + '）'
         if failed:
             situation = '有一隻沒辦法完成搜尋（%s），所以不能說都沒有' % '；'.join(
                 '%s：%s' % (NAMES[key], why) for key, why in failed.items())
             default = '這次沒辦法找完，%s。' % '、'.join('%s沒辦法搜尋' % NAMES[key] for key in failed)
+        elif views and not any(r['looks'] for r in views):
+            situation = '一張照片都沒拍到，因為地圖上沒有你們走得到又看得到東西的位置，所以不能說沒有'
+            default = '這次沒辦法找，地圖上沒有可以去看的位置。'
+        elif out_of_photos:
+            facts = facts[:-1] + '；照片用完了，還有地方沒看）'
+            situation = '看過的地方都沒有，但照片用完了，還有地方沒看，所以不能說一定沒有'
+            default = '看過的地方都沒有%s，但是還沒看完。' % target
         else:
             situation, default = '你們都沒找到', '我們都沒找到%s。' % target
         said = {}

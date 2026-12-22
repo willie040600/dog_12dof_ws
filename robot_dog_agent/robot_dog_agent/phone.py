@@ -1,6 +1,7 @@
 """The robot dog for the phone app: the same agent as the window, served over the home Wi-Fi (spec 2026-11-19).
 
-    ros2 run robot_dog_agent phone [--port 8765] [--model …] [--vision-model …] [--no-robot] [--new-code]
+    ros2 run robot_dog_agent phone [--port 8765] [--model …] [--vision-model …] [--search auto|fixed] [--no-robot]
+        [--new-code]
 Needs GEMINI_API_KEY, and Isaac Sim (with its camera) and nav.launch.py running unless --no-robot.
 Run it instead of `gui`, not with it: both would drive Nav2. Ctrl+C stops the dog and ends everything.
 """
@@ -77,7 +78,7 @@ def create(args, api_key, code, echo=None):
     server.start()
     session.start(make_robot, lambda robot, **callbacks: chat.build_agent(
         robot, api_key, args.model, eyes=make_eyes(robot) if make_eyes else None,
-        make_llm=chat.llm_factory(args, api_key), **callbacks))
+        make_llm=chat.llm_factory(args, api_key), make_planner=chat.planner_for(args, latest_map), **callbacks))
     return server, session, feeds
 
 
@@ -94,6 +95,7 @@ def main(argv=None):
     parser.add_argument('--no-robot', action='store_true', help='a stand-in robot: no ROS, no simulator, no camera')
     parser.add_argument('--new-code', action='store_true', help='make a new pairing code (phones must enter it again)')
     chat.add_llm_arguments(parser)
+    chat.add_search_argument(parser)
     args, _ = parser.parse_known_args(argv)
     api_key, problem = chat.api_key_for(args)
     if problem:

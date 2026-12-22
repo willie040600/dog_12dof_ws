@@ -92,3 +92,16 @@ def test_waiting_spot_keeps_away_from_the_points_still_to_visit():
 def test_waiting_spot_none_when_nothing_fits():
     everywhere = [(float(x), float(y)) for x in range(-5, 10) for y in range(-4, 6)]
     assert places.waiting_spot(TRUTH, (2.5, -0.6), keep_away=everywhere) is None
+
+
+def test_around_a_place():
+    assert places.around('kitchen') == '廚房附近' and places.around('dining_table') == '餐桌附近'
+
+
+def test_place_near_stays_in_the_same_part_of_the_apartment():
+    for p in places.PLACES:
+        assert places.place_near(p.x, p.y) == p
+    # just inside the master bedroom, the living room's point on the other side of the wall may be nearer
+    for x, y in ((-2.5, 1.6), (0.5, 1.6), (3.0, 1.6)):
+        same = [p for p in places.PLACES if places.area_of(p.x, p.y) == places.area_of(x, y)]
+        assert places.place_near(x, y) in same
