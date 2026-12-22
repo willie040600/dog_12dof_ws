@@ -81,6 +81,13 @@ def box_order(args):
     return 'xyxy' if getattr(args, 'llm', 'gemini') == 'local' else 'yxyx'
 
 
+def make_eyes(args, snap, ask_image, memory):
+    """The Eyes for the chosen model. A local one is asked again when it does not see the target: its answers differ
+    from time to time, and asking the same picture again costs next to nothing (Gemini: a request each time)."""
+    from robot_dog_agent.eyes import Eyes
+    return Eyes(snap, ask_image, memory, box_order(args), ask_again=getattr(args, 'llm', 'gemini') == 'local')
+
+
 def llm_factory(args, api_key):
     """The make_llm of build_agent for these arguments."""
     return lambda system, decls, say: make_client(args, api_key, system, decls, say=say)

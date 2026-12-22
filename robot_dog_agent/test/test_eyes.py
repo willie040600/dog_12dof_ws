@@ -92,3 +92,31 @@ def test_an_x_first_model_is_asked_and_read_in_its_order(tmp_path):
     e = Eyes(picture, ask_image, ObjectMemory(str(tmp_path / 'objects.json')), box_order='xyxy')
     (seen,) = e.look('沙發')
     assert 'bbox_2d' in asked[0] and abs(seen.x - 2.178) < 1e-6
+
+
+@pytest.mark.parametrize('answers, asks, found', [
+    ([ANSWER], 1, True),                        # a yes is taken at once, as before
+    (['[]', '[]'], 2, False),                   # two times no: there is none
+    (['[]', ANSWER, ANSWER], 3, True),          # the no was a slip
+    (['[]', ANSWER, '[]'], 3, False),           # the yes was one
+    (['sorry, I cannot', ANSWER, ANSWER], 3, True),  # an answer that cannot be read is no no
+])
+def test_a_no_about_the_target_is_asked_again(tmp_path, answers, asks, found):
+    # a local model sometimes overlooks what it finds in the same picture the next time (README: 13% of 360 answers)
+    left, pictures = list(answers), []
+
+    def ask_image(prompt, jpeg):
+        pictures.append((prompt, jpeg))
+        return left.pop(0)
+    snaps = []
+    e = Eyes(lambda: snaps.append(1) or picture(), ask_image, ObjectMemory(str(tmp_path / 'objects.json')), ask_again=True)
+    assert [s.name for s in e.look(target='沙發')] == (['沙發'] if found else [])
+    assert len(pictures) == asks and len(set(pictures)) == 1 and len(snaps) == 1  # the same question, the same picture
+    assert len(e.memory.items) == (1 if found else 0)
+
+
+def test_only_a_target_is_asked_for_again_and_only_when_told_to(tmp_path):
+    for target, again in ((None, True), ('沙發', False)):
+        asked = []
+        e = Eyes(picture, lambda p, j: asked.append(1) or '[]', ObjectMemory(str(tmp_path / 'objects.json')), ask_again=again)
+        assert e.look(target) == [] and len(asked) == 1

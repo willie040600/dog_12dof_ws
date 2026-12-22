@@ -85,7 +85,6 @@ def create(args, api_key, make_llm=None, memory_path=None):
         frames, paths, latest_map = [cam1.latest, cam2.latest], [map1.latest_path, map2.latest_path], map1.latest_map
 
         def make_robots():
-            from robot_dog_agent.eyes import Eyes
             from robot_dog_agent.nav2_robot import Nav2Robot
             probe = rclpy.create_node('robot_dog_agent_team_probe')
             try:
@@ -110,8 +109,8 @@ def create(args, api_key, make_llm=None, memory_path=None):
             for key, robot, cam in (('dog1', r1, cam1), ('dog2', r2, cam2)):
                 vision = chat.make_client(args, api_key, '', [], vision=True, say=lambda text, k=key: log(text, k),
                                           sleep=stop_sleep)
-                eyes[key] = Eyes(lambda c=cam, r=robot: c.snapshot(r.tf_buffer), vision.ask_image, memory,
-                                  chat.box_order(args))
+                eyes[key] = chat.make_eyes(args, lambda c=cam, r=robot: c.snapshot(r.tf_buffer), vision.ask_image,
+                                           memory)
             return r1, r2, eyes
 
     window = TeamWindow(session, latest_frames=tuple(frames), latest_map=latest_map, latest_paths=tuple(paths),

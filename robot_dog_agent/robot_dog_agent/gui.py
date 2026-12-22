@@ -17,7 +17,6 @@ from PyQt5.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QLi
                              QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from robot_dog_agent import chat, places
-from robot_dog_agent.eyes import Eyes
 from robot_dog_agent.objects import ObjectMemory
 from robot_dog_agent.map_view import load_saved_map
 from robot_dog_agent.map_widget import MapWidget
@@ -227,8 +226,8 @@ def create(args, api_key):
         latest_frame, latest_map, latest_path = camera.latest, maps.latest_map, maps.latest_path
         memory = ObjectMemory()
         vision = chat.make_client(args, api_key, '', [], vision=True, say=lambda text: session.on_event('log', text))
-        make_eyes = lambda robot: Eyes(lambda: camera.snapshot(robot.tf_buffer), vision.ask_image, memory,  # noqa: E731
-                                  chat.box_order(args))
+        make_eyes = lambda robot: chat.make_eyes(args, lambda: camera.snapshot(robot.tf_buffer),  # noqa: E731
+                                                 vision.ask_image, memory)
     window = MainWindow(session, latest_frame=latest_frame, no_camera_text=hint, latest_map=latest_map,
                         latest_path=latest_path, objects=memory and (lambda: [(i.name, i.x, i.y) for i in memory.items]),
                         can_survey=memory is not None)

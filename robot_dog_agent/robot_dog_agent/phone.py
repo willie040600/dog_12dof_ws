@@ -47,7 +47,6 @@ def create(args, api_key, code, echo=None):
         from rclpy.signals import SignalHandlerOptions
 
         from robot_dog_agent.camera_feed import CameraFeed
-        from robot_dog_agent.eyes import Eyes
         from robot_dog_agent.map_feed import MapFeed
         from robot_dog_agent.nav2_robot import Nav2Robot
         from robot_dog_agent.objects import ObjectMemory
@@ -58,8 +57,8 @@ def create(args, api_key, code, echo=None):
         latest_frame, latest_map, latest_path = camera.latest, maps.latest_map, maps.latest_path
         memory = ObjectMemory()
         vision = chat.make_client(args, api_key, '', [], vision=True, say=lambda text: session.on_event('log', text))
-        make_eyes = lambda robot: Eyes(lambda: camera.snapshot(robot.tf_buffer), vision.ask_image, memory,  # noqa: E731
-                                  chat.box_order(args))
+        make_eyes = lambda robot: chat.make_eyes(args, lambda: camera.snapshot(robot.tf_buffer),  # noqa: E731
+                                                 vision.ask_image, memory)
     objects = None if memory is None else (lambda: [(i.name, i.x, i.y) for i in memory.items])
     sources = Sources(latest_frame=latest_frame, latest_map=latest_map, latest_path=latest_path, objects=objects,
                       can_survey=memory is not None)

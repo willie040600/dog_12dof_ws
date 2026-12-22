@@ -208,6 +208,12 @@ def test_box_order_follows_the_model():
     assert chat.box_order(llm_args('--llm', 'local')) == 'xyxy'  # the Qwen family: [x1, y1, x2, y2]
 
 
+def test_the_eyes_follow_the_model():
+    local, gemini = (chat.make_eyes(a, None, None, None) for a in (llm_args('--llm', 'local'), llm_args()))
+    assert (local.box_order, local.ask_again) == ('xyxy', True)
+    assert (gemini.box_order, gemini.ask_again) == ('yxyx', False)  # asking again costs a request there
+
+
 def test_search_argument():
     parser = argparse.ArgumentParser()
     chat.add_search_argument(parser)
