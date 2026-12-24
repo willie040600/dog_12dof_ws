@@ -72,7 +72,7 @@ cd ~/IsaacLab && uv sync --extra isaacsim --locked
 | 視窗版：相機、地圖、認東西 | 一隻 | 一隻 | `gui` |
 | 手機版（同一個 Wi-Fi） | 一隻 | 一隻 | `phone` |
 | 終端機文字聊天 | 一隻 | 一隻 | `chat` |
-| 兩隻狗一起找東西 | `--dogs 2` | `dogs:=2` | `team` |
+| 兩隻狗分工找東西 | `--dogs 2` | `dogs:=2` | `team` |
 
 **每個新開的終端機都要先 `source`**（下面的指令都已經寫進去）；沒有 source 會出現 `Package not found`。
 `git pull` 更新程式後，先照[安裝](#2-這個專案)最後一步重新 `colcon build` 一次。
@@ -131,8 +131,8 @@ cd ~/dog_12dof_ws && source install/setup.bash && export FASTDDS_BUILTIN_TRANSPO
 
 `FASTDDS_BUILTIN_TRANSPORTS=UDPv4` 要加：兩隻狗和相機在同一個程式裡時，預設的共享記憶體傳輸會讓深度影像變得很少，狗算出來的東西位置就不準（原因見 [robot_dog_agent/README.md](robot_dog_agent/README.md) 的「深度影像不足的原因」）。
 
-等時間軸出現「可以開始了」，輸入「幫我找洗衣機」：兩隻會自己選要去看的位置（不用事先設定觀察點）、互相回報，找到後另一隻走過去會合，對話都顯示在視窗裡。
-先找完的狗會走到不擋路的地方再等夥伴，免得堵住廚房前那條唯一的走道。加 `--search fixed` 改用舊做法：先對話分工，再走 8 個預設地點。
+等時間軸出現「可以開始了」，輸入「幫我找洗衣機」：兩隻會分工、互相回報，找到後另一隻走過去會合，對話都顯示在視窗裡。
+搜完自己那幾個點的狗，會先走到不擋路的地方再等夥伴，免得堵住廚房前那條唯一的走道。
 也可以只叫一隻，例如「狗2 去廚房」。「全部停止」會讓兩隻都停下。細節見 [robot_dog_agent/README.md](robot_dog_agent/README.md) 的「兩隻狗一起找東西」
 和 [robot_dog_navigation/README.md](robot_dog_navigation/README.md) 的「兩隻狗」。
 

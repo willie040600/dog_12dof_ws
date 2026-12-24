@@ -14,7 +14,8 @@ MEET_RADII = (0.8, 1.0, 1.2)
 MEET_ANGLES = 24
 
 
-short_name = places.short_name
+def short_name(point_id):
+    return places.find_place(point_id).name.split('（')[0]
 
 
 def check_split(mine, yours):

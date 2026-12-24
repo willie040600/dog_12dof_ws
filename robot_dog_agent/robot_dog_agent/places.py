@@ -89,22 +89,6 @@ def nearest_place(x, y):
     return place, math.hypot(place.x - x, place.y - y)
 
 
-def short_name(place_id):
-    """The place's name without what is in brackets."""
-    return find_place(place_id).name.split('（')[0]
-
-
-def around(place_id):
-    """Somewhere near the place, in words."""
-    return short_name(place_id).rstrip('旁') + '附近'
-
-
-def place_near(x, y):
-    """The named place closest to (x, y) in the same part of the apartment: one behind a wall would mislead."""
-    same = [p for p in PLACES if area_of(p.x, p.y) == area_of(x, y)]
-    return min(same or PLACES, key=lambda p: math.hypot(p.x - x, p.y - y))
-
-
 STAND_RADII = (0.5, 0.6, 0.7, 0.8, 0.9, 1.0)  # m from the thing
 STAND_ANGLES = 24                             # candidates per radius
 SIGHT_STEP = 0.05                             # m between the checked points of a line of sight

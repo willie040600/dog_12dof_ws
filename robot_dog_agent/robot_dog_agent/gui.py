@@ -1,7 +1,6 @@
 """The chat with the robot dog as a window, with its camera image (spec 2026-11-11).
 
-    ros2 run robot_dog_agent gui [--model gemini-3.5-flash-lite] [--vision-model gemini-3.5-flash-lite] [--search auto|fixed]
-        [--no-robot]
+    ros2 run robot_dog_agent gui [--model gemini-3.5-flash-lite] [--vision-model gemini-3.5-flash-lite] [--no-robot]
 Needs GEMINI_API_KEY, and Isaac Sim (with its camera: no --no-camera) and nav.launch.py running unless --no-robot.
 The same agent as the terminal chat; Stop cancels a navigation, closing the window ends everything.
 """
@@ -234,7 +233,7 @@ def create(args, api_key):
     session.on_event = window.events.emit
     session.start(make_robot, lambda robot, **callbacks: chat.build_agent(
         robot, api_key, args.model, eyes=make_eyes(robot) if make_eyes else None,
-        make_llm=chat.llm_factory(args, api_key), make_planner=chat.planner_for(args, latest_map), **callbacks))
+        make_llm=chat.llm_factory(args, api_key), **callbacks))
     return window, session, feeds
 
 
@@ -244,7 +243,6 @@ def main(argv=None):
     parser.add_argument('--vision-model', default=chat.VISION_MODEL, help='Gemini model id for the camera pictures')
     parser.add_argument('--no-robot', action='store_true', help='a stand-in robot: no ROS, no simulator, no camera')
     chat.add_llm_arguments(parser)
-    chat.add_search_argument(parser)
     args, _ = parser.parse_known_args(argv)
     api_key, problem = chat.api_key_for(args)
     if problem:

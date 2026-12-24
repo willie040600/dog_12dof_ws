@@ -15,7 +15,6 @@ from robot_dog_agent.agent import Agent
 from robot_dog_agent.gemini import GeminiClient, GeminiError
 from robot_dog_agent.local_llm import LocalClient
 from robot_dog_agent.robot import FakeRobot
-from robot_dog_agent.viewpoints import planner_maker
 
 VISION_MODEL = 'gemini-3.5-flash-lite'  # for the pictures (gemini.GeminiClient.ask_image)
 DEFAULT_MODEL = 'gemini-3.5-flash-lite'  # gemini-3.6-flash: only 20 requests per day on the free tier
@@ -42,17 +41,6 @@ def add_llm_arguments(parser):
     parser.add_argument('--llm', choices=('gemini', 'local'), default='gemini',
                         help='gemini: Google\'s cloud model (needs GEMINI_API_KEY); local: a llama-server on this computer')
     parser.add_argument('--local-url', default=LOCAL_URL, help='address of the llama-server for --llm local')
-
-
-def add_search_argument(parser):
-    """--search: how find_object, survey and the team choose where to look."""
-    parser.add_argument('--search', choices=('auto', 'fixed'), default='auto',
-                        help='auto: the dog chooses on its map where to look next; fixed: from the 8 preset places')
-
-
-def planner_for(args, latest_map, dogs=('dog1',)):
-    """The make_planner of Toolbox and Mission for these arguments: None with --search fixed."""
-    return None if getattr(args, 'search', 'auto') == 'fixed' else planner_maker(latest_map, dogs)
 
 
 def api_key_for(args):
@@ -94,13 +82,12 @@ def llm_factory(args, api_key):
 
 
 def build_agent(robot, api_key, model, say=print, on_call=None, on_progress=None, eyes=None, on_note=None,
-                make_llm=None, make_planner=None):
+                make_llm=None):
     """An Agent on Gemini that drives `robot`; progress and tool calls are reported through say.
 
     on_progress(distance) takes the progress instead of say (the window shows it in its status bar).
     eyes (eyes.Eyes) adds the camera tools; on_note(text) hears what a long tool is doing.
     make_llm(system_instruction, declarations, say) -> the model, in place of a GeminiClient on `model`.
-    make_planner: how the camera tools choose where to look (planner_for); None: from the preset places.
     """
     def show_call(call, result):
         say(tools.tool_line(call.name, call.args, result))
@@ -112,7 +99,7 @@ def build_agent(robot, api_key, model, say=print, on_call=None, on_progress=None
             say('  剩 %.1f m' % distance)
 
     toolbox = tools.Toolbox(robot, places.load_body_truth(), on_progress=on_progress or show_progress, eyes=eyes,
-                            on_note=on_note, make_planner=make_planner)
+                            on_note=on_note)
     with_eyes = eyes is not None
     make_llm = make_llm or (lambda system, decls, say: GeminiClient(api_key, model, system, decls, say=say))
     llm = make_llm(tools.system_instruction(with_eyes), tools.declarations(with_eyes), say)
